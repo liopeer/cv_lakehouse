@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.12.0](https://github.com/liopeer/cv_lakehouse/compare/v0.11.0...v0.12.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87))
+
+### Features
+
+* **cv:** add the class vocabulary as reference tables ([#90](https://github.com/liopeer/cv_lakehouse/issues/90)) ([b49ebff](https://github.com/liopeer/cv_lakehouse/commit/b49ebff830804addd7786864d16cb4e42478da72))
+
+
+### Build and dependencies
+
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87)) ([b8db24d](https://github.com/liopeer/cv_lakehouse/commit/b8db24d2749c799034198811f1454c471273424e))
+
 ## [0.11.0](https://github.com/liopeer/cv_lakehouse/compare/v0.10.0...v0.11.0) (2026-10-20)
 
 
