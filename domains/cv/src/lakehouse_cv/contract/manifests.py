@@ -23,6 +23,7 @@ RELEASE_MANIFEST = "_release.json"
 # The copy of the manifest inside a build directory. A run writes it after every other
 # file of the build, so a build that holds it is whole.
 BUILD_MANIFEST = "_build.json"
+REFERENCE_MANIFEST = "_reference.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -87,6 +88,13 @@ class BuildManifest(BaseModel):
     # The directory under `builds/` that holds the files of this run. A digest of the
     # code version and the inputs, so equal inputs give an equal build.
     build_id: str
+
+
+class ReferenceManifest(BuildManifest):
+    """The reference tables, checked and written from the CSV files in git."""
+
+    code_version: str
+    tables: list[str]
 
 
 class SilverManifest(BuildManifest):
