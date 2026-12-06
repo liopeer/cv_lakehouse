@@ -37,6 +37,19 @@ The classes are reference tables. A new layer `reference` holds them.
 4. No table says which classes a source labels in full. A missing box is not a
    negative. A later record adds such a table when training or eval needs it.
 
+The first CSV files give this graph. An arrow points from the child to the parent. A
+solid arrow is `is_a`, and a dashed arrow is `part_of`. The first files hold no `is_a`
+edge.
+
+```mermaid
+flowchart BT
+    face -. part_of .-> head
+    head -. part_of .-> person
+    license_plate
+    text
+    other
+```
+
 ### The files
 
 5. The tables are CSV files in git, under `domains/cv/src/lakehouse_cv/reference/`.
