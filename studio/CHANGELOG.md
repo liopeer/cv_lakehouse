@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.5.0...studio-v0.6.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87))
+
+### Build and dependencies
+
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87)) ([b8db24d](https://github.com/liopeer/cv_lakehouse/commit/b8db24d2749c799034198811f1454c471273424e))
+
 ## [0.5.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.4.0...studio-v0.5.0) (2026-10-11)
 
 
