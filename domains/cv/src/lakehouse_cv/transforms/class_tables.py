@@ -2,83 +2,232 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Read the CSV files of the reference tables, and find what is wrong in them."""
+"""Build the reference tables from WordNet, the source categories and the decisions.
+
+The decisions are CSV files in `lakehouse_cv/reference/`. They map each category of a
+source that names no synset, add the classes that WordNet lacks, and name the part_of
+edges and the target classes. Everything else comes from WordNet and from bronze.
+"""
 
 from __future__ import annotations
 
 import csv
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import pyarrow as pa
 
-from lakehouse_core.table_spec import TableSpec
 from lakehouse_cv.contract.reference_tables import (
+    CLASS_EDGE_SCHEMA,
+    CLASS_SCHEMA,
     FALLBACK_CLASS_NAME,
     REFERENCE_TABLES,
+    SOURCE_CLASS_MAP_SCHEMA,
+    ClassOrigin,
     ClassRelation,
+    MappedBy,
 )
+from lakehouse_cv.sources.wordnet import NounSynset
 
 REFERENCE_CSV_DIR = Path(__file__).resolve().parent.parent / "reference"
 
+DECISION_COLUMNS: dict[str, tuple[str, ...]] = {
+    "source_class_map": ("dataset", "source_class", "class_name", "mapped_by"),
+    "custom_classes": ("class_name", "display_name", "description", "parent"),
+    "part_of_edges": ("child", "parent"),
+    "target_classes": ("class_name",),
+}
 
-def read_reference_csv_texts(csv_dir: Path) -> list[str]:
-    return [
-        reference_csv_file(csv_dir=csv_dir, table=table).read_text()
-        for table in REFERENCE_TABLES
-    ]
-
-
-def reference_csv_file(*, csv_dir: Path, table: TableSpec) -> Path:
-    return csv_dir / f"{table.name}.csv"
+type CsvRow = dict[str, str]
 
 
-def read_reference_tables(csv_dir: Path) -> dict[str, pa.Table]:
-    return {
-        table.name: _read_csv_table(
-            path=reference_csv_file(csv_dir=csv_dir, table=table), table=table
+@dataclass(frozen=True)
+class ClassDecisions:
+    source_class_map: list[CsvRow]
+    custom_classes: list[CsvRow]
+    part_of_edges: list[CsvRow]
+    target_classes: list[CsvRow]
+
+    @classmethod
+    def read_csv_files(cls, csv_dir: Path) -> Self:
+        return cls(
+            **{
+                name: _read_csv_rows(path=csv_dir / f"{name}.csv", columns=columns)
+                for name, columns in DECISION_COLUMNS.items()
+            }
         )
-        for table in REFERENCE_TABLES
+
+
+@dataclass(frozen=True)
+class SourceCategories:
+    # The synset of each LVIS category, by its lower case name.
+    lvis_synsets: Mapping[str, str]
+    # The (child, parent) pairs of the Open Images box hierarchy, as lower case MIDs.
+    open_images_groups: Sequence[tuple[str, str]]
+
+
+def read_decision_csv_texts(csv_dir: Path) -> list[str]:
+    return [(csv_dir / f"{name}.csv").read_text() for name in DECISION_COLUMNS]
+
+
+def _read_csv_rows(*, path: Path, columns: tuple[str, ...]) -> list[CsvRow]:
+    with path.open(newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        if tuple(reader.fieldnames or ()) != columns:
+            raise ValueError(
+                f"{path.name} has the columns {reader.fieldnames}, not {list(columns)}"
+            )
+        return list(reader)
+
+
+def build_reference_tables(
+    *,
+    wordnet: Mapping[str, NounSynset],
+    decisions: ClassDecisions,
+    categories: SourceCategories,
+) -> dict[str, pa.Table]:
+    """Build every table. A name that is no class gets no row, and is a problem."""
+    source_rows = [
+        *decisions.source_class_map,
+        *(
+            {
+                "dataset": "lvis",
+                "source_class": source_class,
+                "class_name": class_name,
+                "mapped_by": MappedBy.SOURCE.value,
+            }
+            for source_class, class_name in sorted(categories.lvis_synsets.items())
+        ),
+    ]
+    custom = {row["class_name"]: row for row in decisions.custom_classes}
+    targets = {row["class_name"] for row in decisions.target_classes}
+    parents = _collect_is_a_parents(
+        names=[
+            *(row["class_name"] for row in source_rows),
+            *custom,
+            *(
+                row[end]
+                for row in decisions.part_of_edges
+                for end in ("child", "parent")
+            ),
+            *targets,
+        ],
+        wordnet=wordnet,
+        custom=custom,
+    )
+    class_rows = [
+        _build_class_row(name=name, wordnet=wordnet, custom=custom, targets=targets)
+        for name in sorted(parents)
+    ]
+    open_images_classes = {
+        row["source_class"]: row["class_name"]
+        for row in source_rows
+        if row["dataset"] == "open_images"
+    }
+    edges = [
+        *(
+            (child, parent, ClassRelation.IS_A)
+            for child, ups in parents.items()
+            for parent in ups
+        ),
+        *(
+            (row["child"], row["parent"], ClassRelation.PART_OF)
+            for row in decisions.part_of_edges
+        ),
+        *_map_groups(
+            groups=categories.open_images_groups, class_by_source=open_images_classes
+        ),
+    ]
+    return {
+        "classes": pa.Table.from_pylist(class_rows, schema=CLASS_SCHEMA),
+        "class_edges": pa.Table.from_pylist(
+            [
+                {"child": child, "parent": parent, "relation": relation.value}
+                for child, parent, relation in sorted(set(edges))
+            ],
+            schema=CLASS_EDGE_SCHEMA,
+        ),
+        "source_class_map": pa.Table.from_pylist(
+            sorted(source_rows, key=lambda row: (row["dataset"], row["source_class"])),
+            schema=SOURCE_CLASS_MAP_SCHEMA,
+        ),
     }
 
 
-def _read_csv_table(*, path: Path, table: TableSpec) -> pa.Table:
-    with path.open(newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file)
-        if reader.fieldnames != table.schema.names:
-            raise ValueError(
-                f"{path.name} has the columns {reader.fieldnames}, "
-                f"not {table.schema.names}"
-            )
-        rows = list(reader)
-    return pa.Table.from_pydict(
-        {
-            field.name: [
-                _parse_cell(text=row[field.name], field_type=field.type) for row in rows
-            ]
-            for field in table.schema
-        },
-        schema=table.schema,
-    )
+def _collect_is_a_parents(
+    *,
+    names: Iterable[str],
+    wordnet: Mapping[str, NounSynset],
+    custom: Mapping[str, CsvRow],
+) -> dict[str, tuple[str, ...]]:
+    """Return the is_a parents of every known name and of each of its ancestors."""
+    parents: dict[str, tuple[str, ...]] = {}
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        if name in parents:
+            continue
+        if name in custom:
+            parents[name] = (custom[name]["parent"],)
+        elif name in wordnet:
+            parents[name] = wordnet[name].hypernyms
+        else:
+            continue
+        pending.extend(parents[name])
+    return parents
 
 
-def _parse_cell(*, text: str, field_type: pa.DataType) -> str | int | bool:
-    if pa.types.is_boolean(field_type):
-        if text not in ("true", "false"):
-            raise ValueError(f"{text!r} is not true or false")
-        return text == "true"
-    if pa.types.is_integer(field_type):
-        return int(text)
-    return text
+def _build_class_row(
+    *,
+    name: str,
+    wordnet: Mapping[str, NounSynset],
+    custom: Mapping[str, CsvRow],
+    targets: set[str],
+) -> dict[str, str | bool]:
+    if name in custom:
+        row = custom[name]
+        return {
+            "class_name": name,
+            "display_name": row["display_name"],
+            "description": row["description"],
+            "origin": ClassOrigin.CUSTOM.value,
+            "is_target": name in targets,
+        }
+    synset = wordnet[name]
+    return {
+        "class_name": name,
+        "display_name": synset.display_name,
+        "description": synset.gloss,
+        "origin": ClassOrigin.WORDNET.value,
+        "is_target": name in targets,
+    }
 
 
-def find_reference_problems(tables: Mapping[str, pa.Table]) -> list[str]:
+def _map_groups(
+    *, groups: Iterable[tuple[str, str]], class_by_source: Mapping[str, str]
+) -> list[tuple[str, str, ClassRelation]]:
+    return [
+        (class_by_source[child], class_by_source[parent], ClassRelation.GROUPED_IN)
+        for child, parent in groups
+        if child in class_by_source
+        and parent in class_by_source
+        and class_by_source[child] != class_by_source[parent]
+    ]
+
+
+def find_reference_problems(
+    *,
+    tables: Mapping[str, pa.Table],
+    decisions: ClassDecisions,
+    wordnet: Mapping[str, NounSynset],
+) -> list[str]:
     classes = tables["classes"].to_pylist()
     edges = tables["class_edges"].to_pylist()
     source_map = tables["source_class_map"].to_pylist()
     class_names = {row["class_name"] for row in classes}
-    relations = {relation.value for relation in ClassRelation}
     problems: list[str] = []
     for table in REFERENCE_TABLES:
         keys = Counter(
@@ -90,17 +239,19 @@ def find_reference_problems(tables: Mapping[str, pa.Table]) -> list[str]:
             for key, count in sorted(keys.items())
             if count > 1
         )
-    ids = Counter(row["class_id"] for row in classes)
-    problems.extend(
-        f"classes: the id {class_id} repeats"
-        for class_id, count in sorted(ids.items())
-        if count > 1
-    )
     if FALLBACK_CLASS_NAME not in class_names:
         problems.append(f"classes: no class {FALLBACK_CLASS_NAME}")
+    problems.extend(
+        f"custom_classes: {row['class_name']} is a WordNet synset"
+        for row in decisions.custom_classes
+        if row["class_name"] in wordnet
+    )
+    problems.extend(
+        f"target_classes: unknown class {row['class_name']}"
+        for row in decisions.target_classes
+        if row["class_name"] not in class_names
+    )
     for edge in edges:
-        if edge["relation"] not in relations:
-            problems.append(f"class_edges: unknown relation {edge['relation']}")
         problems.extend(
             f"class_edges: unknown class {edge[end]}"
             for end in ("child", "parent")
@@ -116,17 +267,15 @@ def find_reference_problems(tables: Mapping[str, pa.Table]) -> list[str]:
         )
         if cycle is not None:
             problems.append(f"class_edges: the {relation} cycle {' -> '.join(cycle)}")
+    mapped_by = {member.value for member in MappedBy}
     for row in source_map:
+        where = f"source_class_map: {row['dataset']}/{row['source_class']}"
         if row["class_name"] not in class_names:
-            problems.append(
-                f"source_class_map: {row['dataset']}/{row['source_class']} maps to "
-                f"the unknown class {row['class_name']}"
-            )
+            problems.append(f"{where} maps to the unknown class {row['class_name']}")
         if row["source_class"] != row["source_class"].lower():
-            problems.append(
-                f"source_class_map: {row['dataset']}/{row['source_class']} is not "
-                "lower case"
-            )
+            problems.append(f"{where} is not lower case")
+        if row["mapped_by"] not in mapped_by:
+            problems.append(f"{where} has the unknown mapped_by {row['mapped_by']}")
     return problems
 
 

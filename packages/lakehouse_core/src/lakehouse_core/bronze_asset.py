@@ -29,6 +29,7 @@ from lakehouse_core.published_files import (
     reject_incomplete_copy,
 )
 from lakehouse_core.published_source import PublishedSource
+from lakehouse_core.table_spec import Layer
 
 # The kind tags whose icons the Dagster UI shows for a host of published files.
 HOST_KINDS = {"huggingface.co": "huggingface", "storage.googleapis.com": "gcs"}
@@ -65,14 +66,18 @@ def detect_host_kinds(published_files: Sequence[PublishedFile]) -> set[str]:
     return {HOST_KINDS[host] for host in hosts if host in HOST_KINDS}
 
 
-def build_bronze_asset(source: PublishedSource[BronzeManifest]) -> dg.AssetsDefinition:
+def build_bronze_asset(
+    source: PublishedSource[BronzeManifest], layer: Layer = Layer.BRONZE
+) -> dg.AssetsDefinition:
+    """Build the download of a source. A reference dataset, such as WordNet, takes the
+    same rules in the layer `reference`."""
     publication = source.publication
     name = publication.name
 
     @dg.asset(
-        key=dg.AssetKey(["bronze", name]),
-        group_name="bronze",
-        kinds={"bronze", *detect_host_kinds(publication.published_files)},
+        key=dg.AssetKey([layer.value, name]),
+        group_name=layer.value,
+        kinds={layer.value, *detect_host_kinds(publication.published_files)},
         description=publication.description or f"Raw {name}.",
         metadata={
             "license": publication.license,
@@ -85,7 +90,7 @@ def build_bronze_asset(source: PublishedSource[BronzeManifest]) -> dg.AssetsDefi
         config: BronzeConfig,
         lake: LakeResource,
     ) -> dg.MaterializeResult:
-        bronze_dir = lake.paths.bronze_dir(name)
+        bronze_dir = lake.paths.root / layer.value / name
         _remove_old_symlink(bronze_dir)
         if config.source_dir is not None:
             copy_dir = resolve_copy_dir(store=lake.store, source_dir=config.source_dir)

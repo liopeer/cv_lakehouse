@@ -141,7 +141,10 @@ def make_coco(root: Path) -> UPath:
 
 def make_lvis(root: Path) -> UPath:
     """LVIS on the images of the COCO fixture. Its val split takes a train2017 image."""
-    categories = [{"id": 642, "name": "license_plate"}, {"id": 793, "name": "person"}]
+    categories = [
+        {"id": 642, "name": "license_plate", "synset": "license_plate.n.01"},
+        {"id": 793, "name": "person", "synset": "person.n.01"},
+    ]
     train = {
         "images": [_lvis_image(image_id=1, folder="train2017", size=(100, 80))],
         "annotations": [
@@ -414,7 +417,57 @@ def make_open_images(root: Path) -> UPath:
     _image(path=root / "validation" / "aaa.jpg", size=(100, 200))
     _image(path=root / "test" / "ccc.jpg", size=(50, 50))
     _image(path=root / "train_d" / "d1e.jpg", size=(40, 40))
+    (root / "bbox_labels_600_hierarchy.json").write_text(
+        json.dumps(
+            {
+                "LabelName": "/m/0bl9f",
+                "Subcategory": [
+                    {
+                        "LabelName": "/m/01g317",
+                        "Subcategory": [{"LabelName": "/m/0dzct"}],
+                    },
+                    {"LabelName": "/m/01jfm_"},
+                ],
+            }
+        )
+    )
     return UPath(complete_with_stand_ins(root=root, name="open_images"))
+
+
+# A few synsets in the format of WordNet 3.0. The offsets are made up.
+WORDNET_SYNSETS = {
+    "00000001": ("entity", (), "that which exists"),
+    "00000002": ("person", ("00000001",), "a human being"),
+    "00000003": ("face", ("00000001",), "the front of the human head"),
+    "00000004": ("head", ("00000001",), "the upper part of the human body"),
+    "00000005": ("license_plate", ("00000001",), "a plate with a registration number"),
+}
+
+
+def make_wordnet(root: Path) -> UPath:
+    """WordNet 3.0 as its archive unpacks, with a licence line on top of each file."""
+    dict_dir = root / "WordNet-3.0" / "WordNet-3.0" / "dict"
+    dict_dir.mkdir(parents=True)
+    licence = "  1 This software and database is being provided to you\n"
+    (dict_dir / "index.noun").write_text(
+        licence
+        + "".join(
+            f"{lemma} n 1 0 1 0 {offset}\n"
+            for offset, (lemma, _, _) in sorted(
+                WORDNET_SYNSETS.items(), key=lambda item: item[1][0]
+            )
+        )
+    )
+    (dict_dir / "data.noun").write_text(
+        licence
+        + "".join(
+            f"{offset} 03 n 01 {lemma} 0 {len(hypernyms):03d}"
+            + "".join(f" @ {target} n 0000" for target in hypernyms)
+            + f" | {gloss}\n"
+            for offset, (lemma, hypernyms, gloss) in WORDNET_SYNSETS.items()
+        )
+    )
+    return UPath(root)
 
 
 BUILDERS = {

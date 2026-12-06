@@ -4,8 +4,10 @@
 #
 """The Parquet schema of the reference tables: the classes and their maps.
 
-The rows are CSV files in `lakehouse_cv/reference/`. The asset `reference/classes`
-checks them, and writes each as one Parquet file. See ADR 0019.
+A class is a WordNet 3.0 synset, such as `person.n.01`, or a custom class in the same
+form. The asset `reference/classes` builds the tables from WordNet, from the category
+lists in bronze, and from the decisions in `lakehouse_cv/reference/`. See ADR 0019 and
+ADR 0020.
 """
 
 from __future__ import annotations
@@ -18,22 +20,41 @@ from upath import UPath
 from lakehouse_core.table_spec import Layer, TableSpec
 
 # The class that takes a source category with no row in `source_class_map`.
-FALLBACK_CLASS_NAME = "other"
+FALLBACK_CLASS_NAME = "other.n.01"
+
+
+class ClassOrigin(StrEnum):
+    WORDNET = "wordnet"
+    # A class that WordNet 3.0 lacks, such as LVIS's `stop_sign.n.01`.
+    CUSTOM = "custom"
 
 
 class ClassRelation(StrEnum):
-    # The same box at a coarser class: a man is a person.
+    # The same box at a coarser class, from WordNet: a man is a person.
     IS_A = "is_a"
     # A different box inside the parent box: a face is a part of a head.
     PART_OF = "part_of"
+    # A group by use, from a source hierarchy: Open Images puts a knife under Weapon.
+    GROUPED_IN = "grouped_in"
+
+
+class MappedBy(StrEnum):
+    # The source names the synset itself, as LVIS does.
+    SOURCE = "source"
+    # An LVIS category of the same name.
+    LVIS_NAME = "lvis_name"
+    # The only WordNet sense of the name.
+    WORDNET_NAME = "wordnet_name"
+    # A person chose the class.
+    MANUAL = "manual"
 
 
 CLASS_SCHEMA = pa.schema(
     [
         pa.field(name="class_name", type=pa.string(), nullable=False),
-        # Until a later record decides on the ids, the values of `CanonicalClass`.
-        pa.field(name="class_id", type=pa.int32(), nullable=False),
+        pa.field(name="display_name", type=pa.string(), nullable=False),
         pa.field(name="description", type=pa.string(), nullable=False),
+        pa.field(name="origin", type=pa.string(), nullable=False),
         pa.field(name="is_target", type=pa.bool_(), nullable=False),
     ]
 )
@@ -52,6 +73,7 @@ SOURCE_CLASS_MAP_SCHEMA = pa.schema(
         # Lower case, as the normaliser compares it.
         pa.field(name="source_class", type=pa.string(), nullable=False),
         pa.field(name="class_name", type=pa.string(), nullable=False),
+        pa.field(name="mapped_by", type=pa.string(), nullable=False),
     ]
 )
 
@@ -62,21 +84,21 @@ REFERENCE_TABLES: tuple[TableSpec, ...] = (
         layer=Layer.REFERENCE,
         schema=CLASS_SCHEMA,
         key=("class_name",),
-        description="One row per class of the vocabulary.",
+        description="One row per class, with every WordNet ancestor of a used class.",
     ),
     TableSpec(
         name="class_edges",
         layer=Layer.REFERENCE,
         schema=CLASS_EDGE_SCHEMA,
         key=("child", "parent", "relation"),
-        description="One row per relation between two classes, is_a or part_of.",
+        description="One row per relation: is_a, part_of or grouped_in.",
     ),
     TableSpec(
         name="source_class_map",
         layer=Layer.REFERENCE,
         schema=SOURCE_CLASS_MAP_SCHEMA,
         key=("dataset", "source_class"),
-        description="The class of each source category. Others fall to other.",
+        description="The class of each source category. Others fall to other.n.01.",
     ),
 )
 
