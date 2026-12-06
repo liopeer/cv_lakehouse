@@ -122,10 +122,10 @@ index 0000000..a2f8c41
 @@ -0,0 +1 @@
 +export { default as DatasetOverview } from './DatasetOverview.svelte';
 diff --git a/lightly_studio_view/src/lib/components/Header/Header.svelte b/lightly_studio_view/src/lib/components/Header/Header.svelte
-index caf1d21..3606e1f 100644
+index 888acf2..b8cd0b8 100644
 --- a/lightly_studio_view/src/lib/components/Header/Header.svelte
 +++ b/lightly_studio_view/src/lib/components/Header/Header.svelte
-@@ -83,15 +83,8 @@
+@@ -64,16 +64,8 @@
      <div class="p mb-3 border-b border-border-hard bg-card px-4 py-4 pl-8 text-diffuse-foreground">
          <div class="flex items-center justify-between">
              <div class="flex w-[320px]">
@@ -133,8 +133,9 @@ index caf1d21..3606e1f 100644
 -                    {@const dataset = datasetCollection.data}
 -                    <a
 -                        href="/datasets/{dataset.collection_id}/{dataset.sample_type.toLowerCase()}/{dataset.collection_id}"
--                        ><Logo /></a
 -                    >
+-                        <Logo />
+-                    </a>
 -                {:else}
 -                    <a href="/"><Logo /></a>
 -                {/if}
