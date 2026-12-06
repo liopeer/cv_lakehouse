@@ -9,7 +9,7 @@ dependencies = [
     "httpx>=0.28.1",
     # The image builds LightlyStudio from the tag in `versions.env`, with `patches/` on
     # top. Keep this pin on the same version, so the tests run against the same schema.
-    "lightly-studio==1.1.2",
+    "lightly-studio==1.5.0",
     "psycopg[binary]>=3.2",
     "pyarrow>=17.0.0",
     "pydantic-settings>=2.15.0",

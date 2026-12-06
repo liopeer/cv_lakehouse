@@ -12,7 +12,7 @@
 #   --target sync   the service that keeps LightlyStudio in step with gold.
 #
 # Keep the tag equal to the `lightly-studio` pin in pyproject.toml. A test compares them.
-ARG LIGHTLY_STUDIO_REF=v1.1.2
+ARG LIGHTLY_STUDIO_REF=v1.5.0
 # Where the GUI goes: beside the package in the venv, as in the wheel of upstream.
 ARG UI_DIR=/opt/venv/lib/python3.12/site-packages/lightly_studio/dist_lightly_studio_view_app
 
@@ -42,7 +42,7 @@ ARG UI_DIR
 ENV VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
     LIGHTLY_STUDIO_ANALYTICS_ENABLED=false
-COPY --from=ghcr.io/astral-sh/uv:0.12.6 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --no-dev --no-hashes --no-emit-workspace \
       --package lightly-studio --extra cloud-storage -o /tmp/constraints.txt \
