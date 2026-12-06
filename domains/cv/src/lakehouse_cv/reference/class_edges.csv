@@ -1,0 +1,3 @@
+child,parent,relation
+face,head,part_of
+head,person,part_of

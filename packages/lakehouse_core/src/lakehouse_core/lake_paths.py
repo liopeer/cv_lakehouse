@@ -11,6 +11,9 @@ class LakePaths:
     def __init__(self, root: UPath) -> None:
         self.root = root
 
+    def reference_dir(self, name: str) -> UPath:
+        return self.root / "reference" / name
+
     def bronze_dir(self, name: str) -> UPath:
         return self.root / "bronze" / name
 
