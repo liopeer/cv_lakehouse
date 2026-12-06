@@ -35,6 +35,7 @@ from lakehouse_cv.sources.coco_json import (
     RawImageObjectDetectionInput,
     build_raw_box,
     coco_image_path,
+    read_coco_categories,
     read_coco_json,
 )
 
@@ -42,6 +43,8 @@ DOWNLOAD_URL = "https://dl.fbaipublicfiles.com/LVIS/{name}"
 
 # The two test files list images only, so silver never reads them.
 SPLITS = ("train", "val")
+# Every annotation file lists the same categories. Val is the smallest.
+CATEGORY_SPLIT = "val"
 
 
 def _published_file(*, name: str, size: int, sha256: str) -> PublishedFile:
@@ -141,3 +144,13 @@ class LvisSource(AnnotationOnlySource, BoxAttributeSource):
 def _check_split(split: str) -> None:
     if split not in SPLITS:
         raise ValueError(f"Unknown LVIS split: {split}")
+
+
+def read_lvis_synsets(bronze_dir: UPath) -> dict[str, str]:
+    """Return the WordNet synset of each category, by its lower case name."""
+    return {
+        category["name"].lower(): category["synset"]
+        for category in read_coco_categories(
+            LvisSource().annotation_file(bronze_dir=bronze_dir, split=CATEGORY_SPLIT)
+        )
+    }

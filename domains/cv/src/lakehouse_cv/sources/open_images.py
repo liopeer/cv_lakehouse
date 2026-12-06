@@ -15,6 +15,7 @@ consumer.
 from __future__ import annotations
 
 import csv
+import json
 from argparse import ArgumentParser
 from collections.abc import Iterable, Iterator
 from itertools import groupby
@@ -257,3 +258,19 @@ def _annotation_file(bronze_dir: UPath, split: str) -> UPath:
 def _check_split(split: str) -> None:
     if split not in BOX_CSV_NAME:
         raise ValueError(f"Unknown Open Images split: {split}")
+
+
+HIERARCHY_FILE = "bbox_labels_600_hierarchy.json"
+
+
+def read_open_images_groups(bronze_dir: UPath) -> list[tuple[str, str]]:
+    """Return each (child, parent) pair of the box hierarchy, as lower case MIDs."""
+    pairs: list[tuple[str, str]] = []
+    pending = [(json.loads((bronze_dir / HIERARCHY_FILE).read_text()), None)]
+    while pending:
+        node, parent = pending.pop()
+        mid = node["LabelName"].lower()
+        if parent is not None:
+            pairs.append((mid, parent))
+        pending.extend((child, mid) for child in node.get("Subcategory", []))
+    return sorted(set(pairs))

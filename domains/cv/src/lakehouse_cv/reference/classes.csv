@@ -1,7 +1,0 @@
-class_name,class_id,description,is_target
-face,0,A human face,true
-license_plate,1,A licence plate of a vehicle,true
-head,2,A human head,true
-person,3,A whole human body,true
-text,4,A word of text,true
-other,5,A category that no other class names,false

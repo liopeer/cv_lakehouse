@@ -65,6 +65,10 @@ def read_coco_json(
     )
 
 
+def read_coco_categories(annotation_file: UPath) -> list[CocoObject]:
+    return _read_items(path=annotation_file, prefix="categories.item")
+
+
 def coco_image_path(image: CocoObject) -> str:
     """Name an image relative to the bronze of COCO, such as `val2017/000000397133.jpg`.
 
