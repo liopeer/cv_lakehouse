@@ -19,6 +19,17 @@ dataset.
 | [UFDD](https://ufdd.info/) | face, in rain, snow, haze, blur and lens obstruction | about 6,400 images | none stated | Google Drive, Baidu |
 | MAFA | face, masked or occluded | 30,811 images, 35,806 faces | unverified | no official page found |
 | [ImageNet face annotations](https://github.com/princetonvisualai/imagenet-face-obfuscation) | face | about 562k faces on 243k ILSVRC images | BSD-2 annotations, ImageNet images after a login | annotations direct, images gated |
+| [Casual Conversations v2](https://ai.meta.com/datasets/casual-conversations-v2-dataset/) | no boxes. Videos of consenting persons, with self-reported age, gender, country and other attributes. | 26,467 videos of 5,567 persons | limited. Evaluation on every label, training only on some labels. | a download page after a licence agreement |
+| [Aria Gen 2 Pilot Dataset](https://www.projectaria.com/datasets/gen2pilot/) | no face or plate boxes. Egocentric VRS recordings with object boxes, hand masks and gaze. | 12 sequences | CC-BY-NC-4.0 | the Aria Dataset Explorer, after a licence agreement |
+
+Meta benchmarks [EgoBlur Gen 2](https://www.projectaria.com/tools/egoblur/), its face and
+plate blurring model, on the last two datasets. It uses the CCV2 attributes to compare
+the results per skin tone, gender, age and country. Meta did not publish the boxes of
+that benchmark. The lake has to make the boxes, with a model or in LightlyStudio. A
+source of video frames needs an ADR first.
+
+Check the Aria Gen 2 Pilot Dataset for blurred faces before you add it. Meta blurs
+bystander faces in other Aria recordings.
 
 ## Licence plates
 
