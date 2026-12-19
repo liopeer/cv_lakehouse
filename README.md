@@ -268,11 +268,11 @@ A `part_of` edge names a part box that lies inside a parent box. The edges:
 
 An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
 `left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
-asset reads the edges yet. The plan checks the parts in gold.
+asset reads the edges yet. A later change checks the parts in gold.
 
 The asset `config/classes` fails when an edge names a name that is not a class. It
 also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
-together.
+together. See [ADR 0033](docs/adr/0033-is-a-and-part-of-form-no-cycle-together.md).
 
 ### Coverage
 

@@ -352,31 +352,35 @@ def find_class_problems(
 
 
 def find_class_cycle_problems(edges: Sequence[Mapping[str, str]]) -> list[str]:
-    problems: list[str] = []
-    for relation in ClassRelation:
-        cycle = find_class_cycle(
+    cycles = {
+        relation: find_class_cycle(
             [
                 (edge["child"], edge["parent"])
                 for edge in edges
                 if edge["relation"] == relation.value
             ]
         )
-        if cycle is not None:
-            problems.append(f"class_edges: the {relation} cycle {' -> '.join(cycle)}")
-    if problems:
+        for relation in ClassRelation
+    }
+    problems = [
+        f"class_edges: the {relation} cycle {' -> '.join(cycle)}"
+        for relation, cycle in cycles.items()
+        if cycle is not None
+    ]
+    spatial = (ClassRelation.IS_A, ClassRelation.PART_OF)
+    if any(cycles[relation] is not None for relation in spatial):
         return problems
-    # An is_a box is the same box, and a part lies inside its parent. A mixed cycle puts
-    # a box inside itself.
-    spatial = {ClassRelation.IS_A.value, ClassRelation.PART_OF.value}
-    cycle = find_class_cycle(
+    mixed_cycle = find_class_cycle(
         [
             (edge["child"], edge["parent"])
             for edge in edges
-            if edge["relation"] in spatial
+            if edge["relation"] in {relation.value for relation in spatial}
         ]
     )
-    if cycle is not None:
-        problems.append(f"class_edges: the is_a and part_of cycle {' -> '.join(cycle)}")
+    if mixed_cycle is not None:
+        problems.append(
+            f"class_edges: the is_a and part_of cycle {' -> '.join(mixed_cycle)}"
+        )
     return problems
 
 

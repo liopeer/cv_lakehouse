@@ -32,6 +32,7 @@ from lakehouse_cv.transforms.class_tables import (
     SourceCategories,
     build_class_tables,
     find_class_cycle,
+    find_class_cycle_problems,
     find_class_problems,
 )
 from lakehouse_cv.transforms.layer_builds import read_build_manifest
@@ -311,6 +312,19 @@ def test_a_grouped_in_edge_closes_no_cycle() -> None:
         tables=_build(decisions), decisions=decisions, wordnet=WORDNET
     )
     assert problems == []
+
+
+def test_a_grouped_in_cycle_hides_no_cycle_over_is_a_and_part_of() -> None:
+    edges = [
+        {"child": "knife.n.01", "parent": "weapon.n.01", "relation": "grouped_in"},
+        {"child": "weapon.n.01", "parent": "knife.n.01", "relation": "grouped_in"},
+        {"child": "man.n.01", "parent": "person.n.01", "relation": "is_a"},
+        {"child": "person.n.01", "parent": "man.n.01", "relation": "part_of"},
+    ]
+    assert find_class_cycle_problems(edges) == [
+        "class_edges: the grouped_in cycle knife.n.01 -> weapon.n.01 -> knife.n.01",
+        "class_edges: the is_a and part_of cycle man.n.01 -> person.n.01 -> man.n.01",
+    ]
 
 
 def test_the_decisions_map_the_categories_of_known_sources() -> None:
