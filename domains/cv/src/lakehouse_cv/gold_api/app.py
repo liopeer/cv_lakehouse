@@ -12,7 +12,8 @@ Every request reads `gold/<group>/_gold.json` again, so a gold build shows up wi
 restart.
 
 `/v1/silver/<set>/...` serves the current build of one silver set, for the read-only
-views of LightlyStudio (ADR 0028 rule 32).
+views of LightlyStudio (ADR 0028 rule 32). `/v1/exports/<spec>/...` serves the latest
+build of an export with `studio: true`, for its editable dataset (ADR 0029).
 """
 
 import tempfile
@@ -35,6 +36,16 @@ from lakehouse_cv.contract.manifests import (
     SettingsManifest,
 )
 from lakehouse_cv.gold_api.arrow_responses import build_rows_response
+from lakehouse_cv.gold_api.export_queries import (
+    ExportClass,
+    ExportViewCache,
+    ExportViewFiles,
+    ServedExport,
+    count_export_images,
+    find_served_export,
+    list_served_exports,
+    read_export_page,
+)
 from lakehouse_cv.gold_api.gold_queries import (
     IMAGE_VECTORS_NAME,
     GoldTable,
@@ -85,6 +96,8 @@ class ServedGold(BaseModel):
     embedding_version: str | None
     # The silver sets of the read-only views.
     silver_sets: list[ServedSilverSet] = []
+    # The exports of the editable export datasets.
+    exports: list[ServedExport] = []
 
 
 def create_app_from_env() -> FastAPI:
@@ -100,13 +113,14 @@ def create_app_from_env() -> FastAPI:
 
 
 def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAPI:
-    """Serve gold. `silver_cache_dir` keeps the silver views, else a temp directory."""
+    """Serve gold. `silver_cache_dir` keeps the silver and export views, else a temp
+    directory.
+    """
     app = FastAPI(title="cv_lakehouse gold")
     paths = CvLakePaths(store.root)
-    silver_views = SilverViewCache(
-        store=store,
-        cache_dir=silver_cache_dir or Path(tempfile.mkdtemp(prefix="silver_views_")),
-    )
+    cache_dir = silver_cache_dir or Path(tempfile.mkdtemp(prefix="silver_views_"))
+    silver_views = SilverViewCache(store=store, cache_dir=cache_dir)
+    export_views = ExportViewCache(store=store, cache_dir=cache_dir / "exports")
     # A build of config/classes never changes, so its tree is read once.
     trees: dict[str, ClassTree] = {}
     display_names: dict[str, dict[str, str]] = {}
@@ -234,6 +248,35 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
             rows=page.rows, next_after=page.next_after, accept=accept
         )
 
+    def find_export_or_404(spec: str) -> ServedExport:
+        served = find_served_export(paths=paths, name=spec)
+        if served is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No export {spec} with a build of a spec with `studio: true`.",
+            )
+        return served
+
+    def locate_export_view(spec: str) -> ExportViewFiles:
+        return export_views.locate(find_export_or_404(spec))
+
+    def respond_with_export_rows(
+        *, spec: str, table: str, row_filter: SilverFilter, accept: str | None
+    ) -> Response:
+        files = locate_export_view(spec)
+        page = read_export_page(
+            store=store,
+            files=files,
+            table=table,
+            limit=row_filter.limit,
+            after=row_filter.after,
+            shard=row_filter.shard,
+            num_shards=row_filter.num_shards,
+        )
+        return build_rows_response(
+            rows=page.rows, next_after=page.next_after, accept=accept
+        )
+
     @app.get("/healthz")
     def check_health() -> dict[str, str]:
         return {"status": "ok"}
@@ -251,6 +294,7 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
                 None if vectors is None else vectors.manifest.embedding_version
             ),
             silver_sets=list_served_silver_sets(paths),
+            exports=list_served_exports(paths),
         )
 
     @app.get("/v1/releases")
@@ -391,6 +435,47 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
                 set() if silver.classes_build_id is None else {silver.classes_build_id}
             ),
         )
+
+    @app.get("/v1/exports")
+    def list_exports() -> list[ServedExport]:
+        return list_served_exports(paths)
+
+    @app.get("/v1/exports/{spec}/images")
+    def list_export_images(
+        spec: str,
+        row_filter: Annotated[SilverFilter, Query()],
+        accept: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        return respond_with_export_rows(
+            spec=spec, table="images", row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/exports/{spec}/images/count")
+    def count_export_view_images(
+        spec: str, selection: Annotated[ShardSelection, Query()]
+    ) -> dict[str, int]:
+        files = locate_export_view(spec)
+        count = count_export_images(
+            store=store,
+            files=files,
+            shard=selection.shard,
+            num_shards=selection.num_shards,
+        )
+        return {"count": count}
+
+    @app.get("/v1/exports/{spec}/boxes")
+    def list_export_boxes(
+        spec: str,
+        row_filter: Annotated[SilverFilter, Query()],
+        accept: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        return respond_with_export_rows(
+            spec=spec, table="boxes", row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/exports/{spec}/classes")
+    def list_export_classes(spec: str) -> list[ExportClass]:
+        return find_export_or_404(spec).classes
 
     return app
 

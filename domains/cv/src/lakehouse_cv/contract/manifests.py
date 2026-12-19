@@ -343,6 +343,9 @@ class ExportManifest(BuildManifest):
     # The target names, in the order of their category ids from 1.
     targets: list[str]
     splits: dict[SplitRole, ExportSplitCounts]
+    # The last event of the LightlyStudio dataset of the export that every gold build
+    # merged. None when one of them merged none. See ADR 0029.
+    last_event: EventMarker | None = None
 
 
 class ExportSplitDiff(BaseModel):

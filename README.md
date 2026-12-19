@@ -558,7 +558,7 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 
 | Endpoint | Rows |
 | --- | --- |
-| `/v1/meta` | the manifest of every gold group, the model of the vectors, and the silver sets |
+| `/v1/meta` | the manifest of every gold group, the model of the vectors, the silver sets and the studio exports |
 | `/v1/releases`, `/v1/releases/{n}` | the eval releases, each with its files |
 | `/v1/classes` | the classes of the boxes, with `class_name` and `display_name`. Takes `group` |
 | `/v1/studio_classes` | the classes of `config/studio`, else the target classes |
@@ -619,6 +619,21 @@ views of LightlyStudio. See
 They take `limit`, `after`, `shard` and `num_shards`. The first request of a build joins
 silver with `media/image_files` into a local directory of the API. One set can hold the
 same bytes twice, and the view keeps the copy of the strictest role, as gold does.
+
+`/v1/exports/<spec>/...` serves the latest build of an export whose spec has
+`studio: true`, for its editable dataset `<spec>_EXPORT` in LightlyStudio. See
+[ADR 0029](docs/adr/0029-an-export-is-edited-through-the-curated-set.md).
+
+| Endpoint | Rows |
+| --- | --- |
+| `/v1/exports` | each studio export, with its build, its last held event and its classes |
+| `/v1/exports/<spec>/images` | one per image, by `image_key`, with its export split as `role` |
+| `/v1/exports/<spec>/images/count` | none: `{"count": n}` |
+| `/v1/exports/<spec>/boxes` | one per export box, with its target as `class_name` and its `members` |
+| `/v1/exports/<spec>/classes` | each target, as `label`, with its root synset as `class_name` |
+
+They take `limit`, `after`, `shard` and `num_shards`. The first request of a build turns
+its COCO JSON files into tables in a local directory of the API.
 
 The API authenticates nothing. Keep it on a private network.
 

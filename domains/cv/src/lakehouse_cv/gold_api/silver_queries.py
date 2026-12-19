@@ -269,7 +269,7 @@ class SilverViewCache:
             )
 
 
-def _build_shard_condition(
+def build_shard_condition(
     *, shard: int | None, num_shards: int | None, parameters: dict[str, object]
 ) -> str:
     if shard is None or num_shards is None:
@@ -296,7 +296,7 @@ def read_silver_page(
         else ("box_id", files.boxes, SILVER_VIEW_BOX_SCHEMA)
     )
     parameters: dict[str, object] = {"path": path, "limit": limit}
-    shard_sql = _build_shard_condition(
+    shard_sql = build_shard_condition(
         shard=shard, num_shards=num_shards, parameters=parameters
     )
     after_sql = ""
@@ -326,7 +326,7 @@ def count_silver_images(
     num_shards: int | None,
 ) -> int:
     parameters: dict[str, object] = {"path": files.images}
-    shard_sql = _build_shard_condition(
+    shard_sql = build_shard_condition(
         shard=shard, num_shards=num_shards, parameters=parameters
     )
     with store.duckdb() as connection:
