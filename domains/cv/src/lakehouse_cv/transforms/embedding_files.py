@@ -248,7 +248,7 @@ def _embed_missing_rows(
         connection.execute("create temp view missing as select * from wanted")
     total = count_rows(connection=connection, table_name="missing")
     progress = ProgressLog(log=log, label=progress_label, total=total)
-    writer = PartWriter(vector_format=vector_format, cache_dir=cache_dir)
+    writer = PartWriter(schema=vector_format.stored_schema, cache_dir=cache_dir)
     try:
         # In the order of the id, so that every part covers one narrow range of ids.
         for rows in connection.execute(

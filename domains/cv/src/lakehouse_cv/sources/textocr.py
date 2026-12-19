@@ -86,8 +86,6 @@ SPEC = DatasetSpec(
     commercial_use=True,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={WORD: "text"},
-    default_class="other",
     notes="Every word on Open Images photos, also a word that no one can read.",
 )
 
@@ -95,6 +93,7 @@ SPEC = DatasetSpec(
 class TextOcrSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
+    image_archives = ("train_val_images.zip", "test_images.zip")
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)

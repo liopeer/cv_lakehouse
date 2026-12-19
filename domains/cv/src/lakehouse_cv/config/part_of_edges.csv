@@ -1,3 +1,11 @@
 child,parent
+ear.n.01,head.n.01
+eye.n.01,face.n.01
 face.n.01,head.n.01
+hand.n.01,person.n.01
 head.n.01,person.n.01
+license_plate.n.01,motor_vehicle.n.01
+mouth.n.02,face.n.01
+nose.n.01,face.n.01
+wheel.n.01,bicycle.n.01
+wheel.n.01,motor_vehicle.n.01

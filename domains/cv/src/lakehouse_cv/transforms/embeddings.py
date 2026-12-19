@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import tritonclient.grpc as grpcclient
@@ -35,6 +35,10 @@ _CROP_Y_INPUT = "CROP_Y"
 _CROP_WIDTH_INPUT = "CROP_WIDTH"
 _CROP_HEIGHT_INPUT = "CROP_HEIGHT"
 _EMBEDDING_OUTPUT = "EMBEDDING"
+_TEXT_INPUT = "TEXT"
+
+# The model config parameter that names the decode and resize code of the server.
+PREPROCESSING_PARAMETER = "preprocessing"
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,12 @@ class Embedder(Protocol):
     def embed_images(self, paths: Sequence[str]) -> NDArray[np.float32]: ...
 
     def embed_crops(self, crops: Sequence[Crop]) -> NDArray[np.float32]: ...
+
+
+class TextEmbedder(Protocol):
+    """What the class embeddings need. A test substitutes its own."""
+
+    def embed_texts(self, texts: Sequence[str]) -> NDArray[np.float32]: ...
 
 
 class InferResult(Protocol):
@@ -78,13 +88,29 @@ class InferenceClient(Protocol):
         outputs: list[grpcclient.InferRequestedOutput],
     ) -> InferResult: ...
 
+    def get_model_config(self, *, model_name: str, as_json: bool) -> Any: ...
 
-class TritonEmbedder(Embedder):
-    """Embed images and box crops with MobileCLIP, over gRPC."""
+
+class TritonEmbedder(Embedder, TextEmbedder):
+    """Embed images, box crops and texts with MobileCLIP, over gRPC."""
 
     def __init__(self, url: str, model_name: str = EMBEDDING_MODEL) -> None:
         self._model_name = model_name
         self._client: InferenceClient = grpcclient.InferenceServerClient(url=url)
+
+    def read_preprocessing(self) -> str:
+        """Return the name of the preprocessing that the server reports."""
+        response = self._client.get_model_config(
+            model_name=self._model_name, as_json=True
+        )
+        parameters = response.get("config", {}).get("parameters", {})
+        preprocessing = parameters.get(PREPROCESSING_PARAMETER, {}).get("string_value")
+        if not preprocessing:
+            raise ValueError(
+                f"The server reports no '{PREPROCESSING_PARAMETER}' for "
+                f"{self._model_name}. Deploy triton >= 0.5.0."
+            )
+        return preprocessing
 
     def embed_images(self, paths: Sequence[str]) -> NDArray[np.float32]:
         """Embed whole images, in the order given.
@@ -105,6 +131,19 @@ class TritonEmbedder(Embedder):
         return _concatenate_embeddings(
             self._infer(inputs=_crop_inputs(chunk), count=len(chunk))
             for chunk in _split_into_request_chunks(crops)
+        )
+
+    def embed_texts(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        """Embed one text per item, in the order given.
+
+        The server tokenises each text, and cuts it at 77 tokens.
+        """
+        return _concatenate_embeddings(
+            self._infer(
+                inputs=[_bytes_input(name=_TEXT_INPUT, values=chunk)],
+                count=len(chunk),
+            )
+            for chunk in _split_into_request_chunks(texts)
         )
 
     def _infer(
