@@ -32,6 +32,7 @@ from lakehouse_cv.contract.silver_tables import (
     SilverBox,
     SilverImage,
 )
+from lakehouse_cv.transforms import media_vectors
 from lakehouse_cv.transforms.embedding_files import (
     CROP_VECTORS,
     IMAGE_VECTORS,
@@ -203,21 +204,27 @@ class _Lake:
     def target(self, table: MediaVectorTable) -> UPath:
         return self.media_dir / table.name / "vectors.parquet"
 
-    def write_legacy_pool(self, vectors: dict[str, NDArray[np.float32]]) -> list[UPath]:
-        """Write a silver image cache of dataset d, with a vector per file name."""
-        cache_dir = UPath(self.root / "legacy")
-        part = cache_dir / "embeddings" / "train" / "part-0.parquet"
+    def write_legacy_pool(
+        self,
+        vectors: dict[str, NDArray[np.float32]],
+        *,
+        dataset: str = "d",
+        split: str = "train",
+    ) -> list[UPath]:
+        """Write a silver image cache with a vector per file name."""
+        cache_dir = UPath(self.root / "legacy" / dataset)
+        part = cache_dir / "embeddings" / split / "part-0.parquet"
         with open_vector_writer(
             vector_format=describe_vector_format(IMAGE_VECTORS), path=part
         ) as writer:
             writer.write_table(
                 pa.table(
                     {
-                        "dataset": ["d"] * len(vectors),
-                        "split": ["train"] * len(vectors),
+                        "dataset": [dataset] * len(vectors),
+                        "split": [split] * len(vectors),
                         "file_name": list(vectors),
                         "image_id": [
-                            derive_image_id(dataset="d", split="train", file_name=n)
+                            derive_image_id(dataset=dataset, split=split, file_name=n)
                             for n in vectors
                         ],
                         "embedding": [v.tolist() for v in vectors.values()],
@@ -226,7 +233,7 @@ class _Lake:
                 )
             )
         return list_legacy_pools(
-            table=MEDIA_IMAGE_VECTORS, cache_dir=cache_dir, splits=["train"]
+            table=MEDIA_IMAGE_VECTORS, cache_dir=cache_dir, splits=[split]
         )
 
     def write_legacy_crop_pool(self, vector: NDArray[np.float32]) -> list[UPath]:
@@ -288,6 +295,29 @@ def test_a_second_run_embeds_nothing(lake: _Lake) -> None:
     assert embedder.paths == []
 
 
+class FailingEmbedder(ContentEmbedder):
+    """Fail on the second request, as a server that goes away."""
+
+    def embed_images(self, paths: Sequence[str]) -> NDArray[np.float32]:
+        if self.paths:
+            raise ConnectionError("gone")
+        return super().embed_images(paths)
+
+
+def test_a_stopped_run_keeps_its_vectors(
+    lake: _Lake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(target=media_vectors, name="ITEMS_PER_REQUEST", value=1)
+    with pytest.raises(expected_exception=ConnectionError):
+        lake.write(embedder=FailingEmbedder())
+    embedder = ContentEmbedder()
+
+    count = lake.write(embedder=embedder)
+
+    assert count == MediaVectorCount(written=2, seeded=0, embedded=1)
+    assert embedder.paths == ["/a/img/z.jpg"]
+
+
 def test_another_preprocessing_writes_to_another_cache(lake: _Lake) -> None:
     lake.write(embedder=ContentEmbedder())
 
@@ -337,6 +367,40 @@ def test_a_silver_vector_that_differs_from_the_server_fails(lake: _Lake) -> None
 
     with pytest.raises(expected_exception=ValueError, match="differs"):
         lake.write(embedder=ContentEmbedder(), legacy_pools=pools)
+
+
+def test_a_longer_silver_vector_in_another_direction_fails(lake: _Lake) -> None:
+    fresh = _vector_of("x.jpg")
+    other = _vector_of("other pixels")
+    orthogonal = other - np.dot(other, fresh) * fresh
+    orthogonal /= np.linalg.norm(orthogonal)
+    # Its dot product with the fresh vector is 2, but its cosine is about 0.71.
+    pools = lake.write_legacy_pool({"x.jpg": 2 * fresh + 2 * orthogonal})
+
+    with pytest.raises(expected_exception=ValueError, match="differs"):
+        lake.write(embedder=ContentEmbedder(), legacy_pools=pools)
+
+
+def test_two_silver_copies_of_the_same_bytes_seed_one_vector(lake: _Lake) -> None:
+    vector = _vector_of("x.jpg")
+    pools = [
+        *lake.write_legacy_pool({"x.jpg": vector}),
+        *lake.write_legacy_pool({"x.jpg": vector}, dataset="e", split="val"),
+    ]
+
+    count = lake.write(embedder=ContentEmbedder(), legacy_pools=pools)
+
+    assert count == MediaVectorCount(written=2, seeded=1, embedded=1)
+    table = pq.read_table(lake.target(MEDIA_IMAGE_VECTORS))
+    assert table.column("sha256").to_pylist() == sorted([X, Z])
+    vectors = dict(
+        zip(
+            table.column("sha256").to_pylist(),
+            table.column("embedding").to_pylist(),
+            strict=True,
+        )
+    )
+    np.testing.assert_allclose(vectors[X], vector)
 
 
 def test_another_preprocessing_copies_no_silver_vector(lake: _Lake) -> None:

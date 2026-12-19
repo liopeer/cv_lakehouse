@@ -420,7 +420,6 @@ def _seed_from_legacy_pools(
             partition by {", ".join(f"m.{c}" for c in table.match_columns)}
             order by s.dataset, s.split, s.silver_file_name
         ) = 1
-        order by {", ".join(f"m.{c}" for c in table.match_columns)}
         """,
         parameters={"pools": [str(path) for path in legacy_pools]},
     )
@@ -463,7 +462,10 @@ def _verify_seed(
     ).to_arrow_table()
     copied = np.asarray(sample.column(EMBEDDING_COLUMN).to_pylist(), dtype=np.float32)
     fresh = _embed_rows(embedder=embedder, table=table, rows=sample, locators=locators)
-    cosines = np.sum(copied * fresh, axis=1)
+    # Normalised here, so a vector of another length cannot pass as a match.
+    cosines = np.sum(copied * fresh, axis=1) / (
+        np.linalg.norm(copied, axis=1) * np.linalg.norm(fresh, axis=1)
+    )
     worst = int(np.argmin(cosines))
     if cosines[worst] < VERIFY_MIN_COSINE:
         raise ValueError(
