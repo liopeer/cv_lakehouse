@@ -6,6 +6,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from lakehouse_cv.contract.class_tree import ClassTree
@@ -17,6 +18,11 @@ from lakehouse_cv.transforms.trust_merge import (
     MappedCoverage,
     TrustPolicy,
     merge_image,
+)
+from lakehouse_cv.transforms.uplift_embedding_check import (
+    CropKey,
+    EmbeddingIndex,
+    UpliftOutcome,
 )
 from tests.gold_merge_fixture import (
     GOLD_MERGE_IMAGES,
@@ -265,3 +271,149 @@ def test_an_unknown_class_in_the_trust_fails() -> None:
         TrustPolicy.from_settings(
             trust=trust, tree=build_class_tree(), set_names=["coco"]
         )
+
+
+ORGANISM = "organism.n.01"
+PERSON = "person.n.01"
+BABY = "baby.n.01"
+CLASS_VECTORS = {
+    ORGANISM: np.array([1.0, 0.0, 0.0], dtype=np.float32),
+    PERSON: np.array([0.0, 1.0, 0.0], dtype=np.float32),
+    BABY: np.array([0.0, 0.0, 1.0], dtype=np.float32),
+}
+# The LVIS baby uplifts the COCO person on fixture image 02.
+UPLIFT_IMAGE = next(image for image in GOLD_MERGE_IMAGES if image.image_key == "02")
+CURATED_IMAGE = next(image for image in GOLD_MERGE_IMAGES if image.image_key == "09")
+
+
+def _embeddings(
+    *, image_key: str, winner_x: float, crop: list[float] | None
+) -> EmbeddingIndex:
+    key = CropKey.rounded_from_box(sha256=image_key, x=winner_x, y=0, w=100, h=100)
+    return EmbeddingIndex(
+        class_vectors=CLASS_VECTORS,
+        crop_vectors={} if crop is None else {key: np.array(crop, dtype=np.float32)},
+    )
+
+
+def _merge_with(
+    *,
+    image_key: str,
+    boxes: tuple,
+    embeddings: EmbeddingIndex | None,
+    policy: TrustPolicy | None = None,
+) -> ImageMerge:
+    return merge_image(
+        image_key=image_key,
+        boxes=boxes,
+        coverage=MappedCoverage(statuses={}),
+        policy=policy or _policy(),
+        image_commercial_use=True,
+        embeddings=embeddings,
+    )
+
+
+def test_an_uplift_that_the_crop_agrees_with_happens() -> None:
+    merge = _merge_with(
+        image_key="02",
+        boxes=UPLIFT_IMAGE.boxes,
+        embeddings=_embeddings(image_key="02", winner_x=100, crop=[0.0, 0.6, 0.62]),
+    )
+
+    assert merge.boxes[0].class_name == BABY
+    assert merge.boxes[0].resolution == BoxResolution.UPLIFTED
+    assert [d.outcome for d in merge.uplift_decisions] == [UpliftOutcome.ACCEPTED]
+    assert not merge.findings
+
+
+def test_an_uplift_that_the_crop_rejects_stays_coarse_with_a_finding() -> None:
+    merge = _merge_with(
+        image_key="02",
+        boxes=UPLIFT_IMAGE.boxes,
+        embeddings=_embeddings(image_key="02", winner_x=100, crop=[0.0, 0.9, 0.1]),
+    )
+
+    assert merge.boxes[0].class_name == PERSON
+    assert merge.boxes[0].resolution == BoxResolution.MATCHED
+    assert [d.outcome for d in merge.uplift_decisions] == [UpliftOutcome.REJECTED]
+    (finding,) = merge.findings
+    assert finding.check == FindingCheck.UPLIFT_REJECTED_BY_EMBEDDING
+    assert finding.box_id == "02-c"
+    assert finding.detail.startswith(f"from {PERSON} to {BABY}: cos_fine 0.1104")
+    assert "margin 0.0300" in finding.detail
+
+
+def test_a_coarser_candidate_passes_when_the_finest_fails() -> None:
+    boxes = (
+        make_box(dataset="lvis", box_id="o", class_name=ORGANISM),
+        make_box(dataset="coco", box_id="p", class_name=PERSON, x=102),
+        make_box(dataset="coco_wholebody", box_id="b", class_name=BABY, x=104),
+    )
+
+    merge = _merge_with(
+        image_key="o",
+        boxes=boxes,
+        embeddings=_embeddings(image_key="o", winner_x=100, crop=[0.6, 0.6, 0.1]),
+    )
+
+    assert [(box.box_id, box.class_name) for box in merge.boxes] == [("o", PERSON)]
+    assert merge.boxes[0].resolution == BoxResolution.UPLIFTED
+    (finding,) = merge.findings
+    assert f"to {BABY}" in finding.detail
+
+
+@pytest.mark.parametrize(
+    ("embeddings", "outcome"),
+    [
+        (
+            _embeddings(image_key="02", winner_x=100, crop=None),
+            UpliftOutcome.NO_CROP_VECTOR,
+        ),
+        (
+            EmbeddingIndex(class_vectors={}).with_crop_vectors(
+                _embeddings(image_key="02", winner_x=100, crop=[0, 1, 0]).crop_vectors
+            ),
+            UpliftOutcome.NO_CLASS_VECTOR,
+        ),
+        (None, UpliftOutcome.UNCHECKED),
+    ],
+    ids=["no crop vector", "no class vector", "no class embeddings"],
+)
+def test_a_missing_vector_skips_the_check_and_the_uplift_happens(
+    embeddings: EmbeddingIndex | None, outcome: UpliftOutcome
+) -> None:
+    merge = _merge_with(image_key="02", boxes=UPLIFT_IMAGE.boxes, embeddings=embeddings)
+
+    assert merge.boxes[0].class_name == BABY
+    assert [d.outcome for d in merge.uplift_decisions] == [outcome]
+    assert not merge.findings
+
+
+def test_the_check_off_lets_every_uplift_happen() -> None:
+    policy = TrustPolicy.from_settings(
+        trust=TRUST.model_copy(update={"embedding_check": False}),
+        tree=build_class_tree(),
+        set_names=GROUP_SETS,
+    )
+
+    merge = _merge_with(
+        image_key="02",
+        boxes=UPLIFT_IMAGE.boxes,
+        embeddings=_embeddings(image_key="02", winner_x=100, crop=[0.0, 0.9, 0.1]),
+        policy=policy,
+    )
+
+    assert merge.boxes[0].class_name == BABY
+    assert [d.outcome for d in merge.uplift_decisions] == [UpliftOutcome.UNCHECKED]
+
+
+def test_a_curated_box_takes_the_finer_class_without_a_check() -> None:
+    merge = _merge_with(
+        image_key="09",
+        boxes=CURATED_IMAGE.boxes,
+        embeddings=_embeddings(image_key="09", winner_x=102, crop=[0.0, 1.0, 0.0]),
+    )
+
+    assert merge.boxes[0].class_name == BABY
+    assert merge.uplift_decisions == ()
+    assert not merge.findings

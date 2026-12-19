@@ -8,6 +8,10 @@ The key of an image is the sha256 of its bytes, from media/image_files. An image
 one set holds passes through in SQL: no box of another set can match or contest its
 boxes. An image that two or more sets hold goes through `merge_image`, in batches of
 images. The coverage, the part_of findings and the other findings are SQL.
+
+The uplift check of ADR 0030 needs the crop vector of a winner box. The query of the
+shared images loads a vector only for a box with a finer class of another set on its
+image, so a batch holds few vectors.
 """
 
 from __future__ import annotations
@@ -16,10 +20,12 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -29,6 +35,7 @@ from lakehouse_core.bronze_manifest import BRONZE_MANIFEST
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_core.parquet_files import open_parquet_writer, read_parquet_table
+from lakehouse_cv.contract.class_embeddings import class_embeddings_file
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.coverage_rules import CoverageStatus, coverage_rules_file
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
@@ -44,21 +51,26 @@ from lakehouse_cv.contract.gold_tables import (
 )
 from lakehouse_cv.contract.manifests import (
     GOLD_MANIFEST,
+    ClassEmbeddingsManifest,
     CoverageRulesManifest,
     CvBronzeManifest,
     GoldGroupManifest,
     GoldInput,
     MediaManifest,
+    MediaVectorsManifest,
     build_dir,
 )
 from lakehouse_cv.contract.media_tables import (
+    CROP_SQL,
     derive_bronze_prefix,
     image_files_file,
     media_images_file,
+    vectors_file,
 )
 from lakehouse_cv.contract.merge_vocabulary import BoxResolution, FindingCheck
 from lakehouse_cv.contract.silver_tables import (
     ATTRIBUTE_COLUMNS,
+    EMBEDDING_COLUMN,
     ROWS_PER_ROW_GROUP,
     boxes_file,
     coverage_file,
@@ -83,6 +95,11 @@ from lakehouse_cv.transforms.trust_merge import (
     MergeBox,
     TrustPolicy,
     merge_image,
+)
+from lakehouse_cv.transforms.uplift_embedding_check import (
+    CropKey,
+    EmbeddingIndex,
+    UpliftCheckTally,
 )
 
 # The images that one batch of the Python merge holds.
@@ -118,6 +135,9 @@ class GoldGroupInputs:
     classes_build_id: str
     coverage_rules_build_id: str
     image_files_build_ids: Mapping[str, str]
+    # None when the asset has no build. The uplift check then skips.
+    class_embeddings_build_id: str | None = None
+    crop_embeddings_build_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +148,25 @@ class GoldGroupCounts:
     num_coverage: int
     resolutions: Mapping[str, int]
     findings: Mapping[str, int]
+    # The state of the uplift check, the count of each outcome and the quantiles of
+    # cos_fine - cos_coarse.
+    embedding_check: Mapping[str, Any]
+
+
+class EmbeddingCheckState(StrEnum):
+    ON = "on"
+    # The trust settings turn the check off.
+    OFF = "off"
+    # `config/class_embeddings` has no build.
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class CropVectorSource:
+    """The crop vectors of `media/crop_embeddings` that match the class vectors."""
+
+    path: str
+    embedding_model: str
 
 
 @dataclass(frozen=True)
@@ -175,6 +214,8 @@ def derive_gold_group_build_id(*, code_version: str, inputs: GoldGroupInputs) ->
                 f"silver/{name}/{build_id}"
                 for name, build_id in sorted(inputs.silver_build_ids.items())
             ),
+            f"class_embeddings/{inputs.class_embeddings_build_id or 'none'}",
+            f"crop_embeddings/{inputs.crop_embeddings_build_id or 'none'}",
         ]
     )
 
@@ -258,6 +299,9 @@ def build_gold_group(
             layer_dir=layer_dir, build_id=source_build_id, model=MediaManifest
         )
         media_dirs[source] = build_dir(layer_dir=layer_dir, build_id=source_build_id)
+    check_state, embeddings, crop_source = _read_embeddings(
+        paths=paths, trust=trust, inputs=inputs
+    )
 
     split_roots = pa.Table.from_pylist(
         [
@@ -334,9 +378,15 @@ def build_gold_group(
         )
         merged_path = Path(scratch) / "merged.parquet"
         findings_path = Path(scratch) / "findings.parquet"
+        tally = UpliftCheckTally()
+        if crop_source is not None:
+            _register_uplift_pairs(connection=connection, tree=tree)
         num_merged_images = _merge_shared_images(
             connection=connection,
             policy=policy,
+            embeddings=embeddings,
+            crop_source=crop_source,
+            tally=tally,
             set_commercial_use={
                 name: silver.commercial_use for name, silver in silvers.items()
             },
@@ -384,11 +434,65 @@ def build_gold_group(
         classes_build_id=inputs.classes_build_id,
         coverage_rules_build_id=inputs.coverage_rules_build_id,
         image_files_build_ids=dict(sorted(inputs.image_files_build_ids.items())),
+        class_embeddings_build_id=inputs.class_embeddings_build_id,
+        crop_embeddings_build_id=inputs.crop_embeddings_build_id,
     )
     publish_build(manifest_path=manifest_path, manifest=manifest)
     return GoldGroupBuild(
         manifest=manifest,
-        counts=GoldGroupCounts(num_merged_images=num_merged_images, **counts),
+        counts=GoldGroupCounts(
+            num_merged_images=num_merged_images,
+            embedding_check={"state": check_state.value, **tally.summarize()},
+            **counts,
+        ),
+    )
+
+
+def _read_embeddings(
+    *,
+    paths: CvLakePaths,
+    trust: TrustSettings,
+    inputs: GoldGroupInputs,
+) -> tuple[EmbeddingCheckState, EmbeddingIndex | None, CropVectorSource | None]:
+    """Read the class vectors, and locate the crop vectors of the same model.
+
+    Without crop vectors, every checked uplift counts as one without a crop vector.
+    """
+    if not trust.embedding_check:
+        return EmbeddingCheckState.OFF, None, None
+    if inputs.class_embeddings_build_id is None:
+        return EmbeddingCheckState.UNAVAILABLE, None, None
+    class_dir = paths.config_dir("class_embeddings")
+    class_manifest = read_media_build(
+        layer_dir=class_dir,
+        build_id=inputs.class_embeddings_build_id,
+        model=ClassEmbeddingsManifest,
+    )
+    index = EmbeddingIndex.from_class_embeddings(
+        read_parquet_table(
+            class_embeddings_file(
+                build_dir(layer_dir=class_dir, build_id=class_manifest.build_id)
+            )
+        )
+    )
+    if inputs.crop_embeddings_build_id is None:
+        return EmbeddingCheckState.ON, index, None
+    crop_dir = paths.media_dir("crop_embeddings")
+    read_media_build(
+        layer_dir=crop_dir,
+        build_id=inputs.crop_embeddings_build_id,
+        model=MediaVectorsManifest,
+    )
+    path = vectors_file(
+        build_dir(layer_dir=crop_dir, build_id=inputs.crop_embeddings_build_id)
+    )
+    return (
+        EmbeddingCheckState.ON,
+        index,
+        CropVectorSource(
+            path=str(path),
+            embedding_model=class_manifest.embedding_model,
+        ),
     )
 
 
@@ -507,7 +611,40 @@ def _load_boxes(
     )
 
 
-_SHARED_IMAGES = """
+def _select_shared_images(*, with_crop_vectors: bool) -> str:
+    """Select every image that two or more sets hold, with its boxes and claims.
+
+    A box with a finer class of another set on its image gets its crop vector, when
+    `with_crop_vectors` is set. Every other box gets a null vector.
+    """
+    crop_vectors = (
+        f"""
+wanted_crops as (
+    select b.box_id, b.image_key as sha256, {CROP_SQL}
+    from boxes b
+    where b.image_key in (select image_key from shared)
+    and exists (
+        select 1 from boxes o
+        join uplift_pairs p on p.fine = o.class_name
+        where o.image_key = b.image_key
+        and o.dataset <> b.dataset
+        and p.coarse = b.class_name
+    )
+),
+crop_vectors as (
+    select w.box_id, v.{EMBEDDING_COLUMN}
+    from wanted_crops w
+    join read_parquet($crop_vectors) v
+        using (sha256, crop_x, crop_y, crop_width, crop_height)
+    where v.embedding_model = $embedding_model
+),"""
+        if with_crop_vectors
+        else f"""
+crop_vectors as (
+    select null::varchar as box_id, null::float[] as {EMBEDDING_COLUMN} where false
+),"""
+    )
+    return f"""
 with shared as (
     select image_key, commercial_use from gold_images where num_sets > 1
 ),
@@ -515,14 +652,27 @@ held as (
     select image_key, list(dataset order by dataset) as held_sets
     from kept where image_key in (select image_key from shared)
     group by image_key
-),
+),{crop_vectors}
 grouped_boxes as (
     select
-        image_key,
-        list(struct_pack(dataset, box_id, class_name, x, y, w, h) order by box_id)
-            as boxes
-    from boxes where image_key in (select image_key from shared)
-    group by image_key
+        b.image_key,
+        list(
+            struct_pack(
+                dataset := b.dataset,
+                box_id := b.box_id,
+                class_name := b.class_name,
+                x := b.x,
+                y := b.y,
+                w := b.w,
+                h := b.h,
+                {EMBEDDING_COLUMN} := c.{EMBEDDING_COLUMN}
+            )
+            order by b.box_id
+        ) as boxes
+    from boxes b
+    left join crop_vectors c using (box_id)
+    where b.image_key in (select image_key from shared)
+    group by b.image_key
 ),
 grouped_claims as (
     select image_key, list(struct_pack(dataset, class_name, status)) as claims
@@ -538,17 +688,54 @@ order by s.image_key
 """
 
 
+def _register_uplift_pairs(
+    *, connection: duckdb.DuckDBPyConnection, tree: ClassTree
+) -> None:
+    """Register each pair of box classes where the fine class is an is_a descendant."""
+    classes = {
+        row[0]
+        for row in connection.execute(
+            "select distinct class_name from boxes"
+        ).fetchall()
+    }
+    connection.register(
+        "uplift_pairs",
+        pa.Table.from_pylist(
+            mapping=[
+                {"coarse": coarse, "fine": fine}
+                for fine in sorted(classes)
+                for coarse in sorted(tree.is_a_ancestors(fine) & classes)
+            ],
+            schema=pa.schema([("coarse", pa.string()), ("fine", pa.string())]),
+        ),
+    )
+
+
 def _merge_shared_images(
     *,
     connection: duckdb.DuckDBPyConnection,
     policy: TrustPolicy,
+    embeddings: EmbeddingIndex | None,
+    crop_source: CropVectorSource | None,
+    tally: UpliftCheckTally,
     set_commercial_use: Mapping[str, bool],
     rules: Mapping[tuple[str, str], CoverageStatus],
     merged_path: Path,
     findings_path: Path,
 ) -> int:
     """Merge every image that two or more sets hold. Return the number of images."""
-    reader = connection.sql(_SHARED_IMAGES).to_arrow_reader(MERGE_BATCH_IMAGES)
+    query = _select_shared_images(with_crop_vectors=crop_source is not None)
+    parameters = (
+        {}
+        if crop_source is None
+        else {
+            "crop_vectors": crop_source.path,
+            "embedding_model": crop_source.embedding_model,
+        }
+    )
+    reader = connection.sql(query=query, params=parameters).to_arrow_reader(
+        batch_size=MERGE_BATCH_IMAGES
+    )
     num_images = 0
     with (
         pq.ParquetWriter(where=str(merged_path), schema=_MERGED_SCHEMA) as merged,
@@ -564,12 +751,15 @@ def _merge_shared_images(
                 _merge_row(
                     row=row,
                     policy=policy,
+                    embeddings=embeddings,
                     set_commercial_use=set_commercial_use,
                     rules=rules,
                 )
                 for row in batch.to_pylist()
             ]
             num_images += len(merges)
+            for merge in merges:
+                tally.record(merge.uplift_decisions)
             merged.write_table(_render_merged_boxes(merges))
             found.write_table(_render_merge_findings(merges))
     return num_images
@@ -579,11 +769,13 @@ def _merge_row(
     *,
     row: Mapping[str, Any],
     policy: TrustPolicy,
+    embeddings: EmbeddingIndex | None,
     set_commercial_use: Mapping[str, bool],
     rules: Mapping[tuple[str, str], CoverageStatus],
 ) -> ImageMerge:
+    image_key = row["image_key"]
     return merge_image(
-        image_key=row["image_key"],
+        image_key=image_key,
         boxes=[
             MergeBox(
                 dataset=box["dataset"],
@@ -607,6 +799,19 @@ def _merge_row(
         ),
         policy=policy,
         image_commercial_use=row["commercial_use"],
+        embeddings=(
+            None
+            if embeddings is None
+            else embeddings.with_crop_vectors(
+                {
+                    CropKey.rounded_from_box(
+                        sha256=image_key, x=box["x"], y=box["y"], w=box["w"], h=box["h"]
+                    ): np.asarray(box[EMBEDDING_COLUMN], dtype=np.float32)
+                    for box in row["boxes"]
+                    if box[EMBEDDING_COLUMN] is not None
+                }
+            )
+        ),
     )
 
 

@@ -47,6 +47,10 @@ class TrustSettings(BaseModel):
 
     match_iou: float = Field(default=0.70, gt=0.0, le=1.0)
     uplift_iou: float = Field(default=0.85, gt=0.0, le=1.0)
+    # An uplift needs the crop vector to agree with the finer class. See ADR 0030.
+    embedding_check: bool = True
+    # A finer class passes at a cosine of at most this much below the coarse class.
+    embedding_uplift_margin: float = Field(default=0.03, ge=0.0, le=2.0)
     ranks: list[TrustRank] = Field(default_factory=list)
     class_overrides: list[ClassOverride] = Field(default_factory=list)
 
