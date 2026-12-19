@@ -217,6 +217,7 @@ SPEC = DatasetSpec(
 class HierTextSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
+    image_archives = ("train.tgz", "validation.tgz", "test.tgz")
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)

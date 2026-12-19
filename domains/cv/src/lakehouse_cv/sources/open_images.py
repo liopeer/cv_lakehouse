@@ -40,7 +40,7 @@ from lakehouse_cv.sources.base import (
     RawImage,
     read_image_size,
 )
-from lakehouse_cv.sources.open_images_files import OPEN_IMAGES_FILES
+from lakehouse_cv.sources.open_images_files import IMAGE_TARS, OPEN_IMAGES_FILES
 
 # Open Images labels a box with a Freebase id. These are the ids the class registry
 # names.
@@ -96,6 +96,7 @@ SPEC = DatasetSpec(
 class OpenImagesSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = OPEN_IMAGES_FILES
+    image_archives = tuple(tar.path for tar in IMAGE_TARS)
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)
