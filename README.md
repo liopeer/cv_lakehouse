@@ -142,7 +142,7 @@ LightlyStudio cannot display these yet: its `CreateObjectDetection` carries a cl
 a confidence and a box, and its public `Annotation` exposes no metadata. They are there
 for a query and for training.
 
-### Corrections in silver
+### The curated set
 
 Silver folds no edit of a curator. The edits and the reviews become their own
 annotation set, `silver/curated`, which feeds the merge in gold. See
@@ -164,6 +164,8 @@ keyed by the image key, the sha256 of the image bytes:
 
 - The last event of a LightlyStudio box wins. An event that supersedes a curated box
   replaces it, and takes over what it superseded.
+- The last review of an image in a chain wins. A review that the curator took back
+  gives nothing.
 - An event with a synset outside `config/classes`, or a box without an area, is left
   out. The check `curated_events_are_valid` counts them, and warns.
 - Every gold group reads `silver/curated`, on the image keys of the group. See
@@ -417,8 +419,8 @@ rules, the trust and the image files. See
   merge: the boxes of the sets match by IoU, and the most trusted member gives the
   geometry. No box moves, and no box drops because another set lacks it.
 - A box keeps its synset. The exports collapse the synsets to their targets.
-- `members` lists the silver boxes of a merged box, and `contested` marks a box that a
-  more trusted set does not confirm.
+- `members` lists the silver and curated boxes of a merged box, and `contested` marks a
+  box that a more trusted set does not confirm.
 - A box takes a finer class of a member only when its crop vector agrees. The finer
   class passes at a cosine of at most `embedding_uplift_margin` below the coarse class.
   A failed candidate writes the finding `uplift_rejected_by_embedding`. See
@@ -726,13 +728,30 @@ Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
 writes gold into it through the gold API on every run. Its start page lists every
 dataset. A curator's edit stays until gold holds it.
 
-Each gold group is one dataset, `gold.<group>`, with the labels of `config/studio`.
+| Dataset | Shows | Edits |
+| --- | --- | --- |
+| `gold.<group>` | the gold boxes of a group, on the labels of `config/studio` | reach gold through `silver/curated` |
+| `<set>_READONLY` | every box of one silver set, on the classes of the set | the next sync erases them |
+
 `studio/<group>_events` fetches the events of `gold.<group>`, which covers every shard
-of the group. The events of the datasets from before the groups are not fetched.
+of the group. The events of the datasets from before the groups are not fetched. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md),
+[ADR 0034](docs/adr/0034-gold-merges-the-curated-set.md) and
+[ADR 0035](docs/adr/0035-lightlystudio-shows-silver-read-only.md).
+
+A curator edits a box, or reviews an image:
+
+- An edited box replaces the members of its gold box. A drawn box replaces nothing. A
+  deleted box removes its members from gold.
+- The tag `lakehouse/reviewed` on an image says that the image holds every box of the
+  classes that the dataset shows. Gold then claims those classes `exhaustive` there,
+  confirms every box on the image, and contests a box that appears later. Removing the
+  tag takes the review back.
+- A label that is no synset is lost. A gold dataset shows synsets only.
 
 The loop, each step by hand:
 
-1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
+1. A curator relabels, moves, deletes or draws boxes, or tags an image as reviewed.
 2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
 3. Materialize `silver/curated` and the gold groups.
 4. The next sync writes gold. A box with an edit after `last_event` stays as the curator
@@ -794,19 +813,22 @@ so gold keeps it, because it is still text in the picture.
 COCO-WholeBody gives a face box only where `face_valid` is set. A face under about 10 px
 has no box, and neither has some larger face.
 
-### Corrections
+### Studio events
 
-A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit.
-The export of [studio/](studio/README.md) publishes the logged edits of a dataset as
-event files. The asset `studio/<group>_events` fetches the files of one gold group. See
+A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit
+and every review. The export of [studio/](studio/README.md) publishes them as event
+files. The asset `studio/<group>_events` pins the files of one gold group, as bronze
+pins a publisher (ADR 0022). See
 [ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 ```
 
-- An event file is one Parquet file that never changes. It holds one row per edited
-  box: the box as LightlyStudio held it, or a tombstone. Schema version 2 adds reviews.
+- An event file is one Parquet file that never changes. In schema version 2 it holds
+  one row per edited box, as LightlyStudio held it or as a tombstone, and one row per
+  reviewed image. A box row names the lake box ids it supersedes. A file of version 1
+  holds boxes only, and the lake still reads it.
 - The asset verifies the size, the checksum and the schema version of a file, and pins
   them in `_events.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
