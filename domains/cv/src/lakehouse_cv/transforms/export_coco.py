@@ -153,12 +153,18 @@ def compute_export_fingerprint(
     target_map: TargetMap,
     images_by_split: Mapping[SplitRole, Sequence[ExportedImage]],
 ) -> str:
-    """Digest the sorted rows of every split. Build ids and code versions stay out."""
+    """Digest the sorted rows of every split, with what a trainer reads of each.
+
+    Build ids, code versions and the lake root stay out.
+    """
     rows = [
         [
             split.value,
             image.row.image_key,
             image.row.image_path,
+            # A trainer scales each bbox by the size of its image.
+            image.row.width,
+            image.row.height,
             _category_ids(target_map=target_map, targets=image.labels.neg_targets),
             _category_ids(
                 target_map=target_map, targets=image.labels.not_exhaustive_targets

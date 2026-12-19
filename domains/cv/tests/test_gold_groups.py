@@ -13,54 +13,31 @@ from upath import UPath
 
 from lakehouse_cv.contract.gold_tables import gold_group_table_file
 from lakehouse_cv.contract.pixel_groups import PixelGroup
-from lakehouse_cv.defs import config, config_settings
+from lakehouse_cv.contract.silver_tables import boxes_file
 from lakehouse_cv.defs import gold as gold_defs
-from lakehouse_cv.defs import silver as silver_defs
-from lakehouse_cv.defs.media import build_image_files_asset
 from lakehouse_cv.defs.resources import CvLakeResource
-from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
 from tests.lake_runs import (
-    DATASETS,
+    find_silver_files,
     materialize_assets,
+    materialize_gold_inputs,
     materialize_inputs,
     run_assets,
 )
 
-# The sets that claim their classes per image.
-FEDERATED = ("lvis", "open_images")
 DEV_SETTINGS = Path(__file__).parents[3] / "dev" / "settings"
 
 
 @pytest.fixture
-def group_lake(
-    tmp_path: Path, bronze_sources: dict[str, UPath], monkeypatch: pytest.MonkeyPatch
-) -> CvLakeResource:
+def group_lake(tmp_path: Path, bronze_sources: dict[str, UPath]) -> CvLakeResource:
     lake = CvLakeResource(
         root=str(tmp_path / "lake"),
         download_workers=2,
         request_timeout_seconds=5.0,
         settings_dir=str(DEV_SETTINGS),
     )
-    rules_csv = tmp_path / "coverage_rules.csv"
-    rules_csv.write_text(
-        "dataset,class_name,status,reason\n"
-        + "".join(
-            f"{name},*,{'partial' if name in FEDERATED else 'exhaustive'},a reason\n"
-            for name in SOURCE_BY_NAME
-        )
-    )
-    monkeypatch.setattr(target=config, name="COVERAGE_RULES_CSV", value=rules_csv)
     materialize_inputs(lake=lake, sources=bronze_sources)
-    materialize_assets(
-        lake=lake,
-        assets=[
-            *(silver_defs.build_silver_asset(name) for name in DATASETS),
-            *(build_image_files_asset(source) for source in IMAGE_SOURCES),
-            config.config_coverage_rules,
-            config_settings.config_trust,
-        ],
-    )
+    materialize_gold_inputs(lake=lake, scratch_dir=tmp_path / "rules")
     return lake
 
 
@@ -152,3 +129,22 @@ def test_a_gold_group_rejects_a_set_of_another_group(
     )
 
     assert not result.success
+
+
+def test_gold_holds_no_flagged_box(group_lake: CvLakeResource) -> None:
+    materialize_assets(
+        lake=group_lake,
+        assets=[gold_defs.build_gold_group_asset(PixelGroup.OPEN_IMAGES)],
+    )
+    silver_dir = find_silver_files(lake=group_lake, name="open_images")
+    silver = pq.read_table(
+        str(boxes_file(build_dir=silver_dir, split="validation"))
+    ).to_pylist()
+    flagged = {
+        row["box_id"]
+        for row in silver
+        if row["attr_is_group_of"] or row["attr_is_depiction"]
+    }
+    gold = _read_rows(lake=group_lake, group=PixelGroup.OPEN_IMAGES, table="boxes")
+    assert flagged
+    assert not flagged & {row["box_id"] for row in gold}

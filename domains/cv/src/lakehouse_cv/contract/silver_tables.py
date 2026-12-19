@@ -89,7 +89,8 @@ BOX_SCHEMA = pa.schema(
         pa.field(name="h", type=pa.float64(), nullable=False),
         pa.field(name="confidence", type=pa.float64()),
         *ATTRIBUTE_COLUMNS,
-        # Where the box comes from, and what a curator changed on it.
+        # Always `source`, false and false: silver folds no curator edit (ADR 0028).
+        # Gold copies these columns until it merges `silver/curated`.
         pa.field(name="origin", type=pa.string(), nullable=False),
         pa.field(name="is_class_corrected", type=pa.bool_(), nullable=False),
         pa.field(name="is_geometry_corrected", type=pa.bool_(), nullable=False),
@@ -220,8 +221,6 @@ def crop_embeddings_file(build_dir: UPath, split: str) -> UPath:
 class BoxOrigin:
     # The publisher of the dataset annotated the box.
     SOURCE = "source"
-    # A curator drew the box in LightlyStudio.
-    STUDIO = "studio"
 
 
 @dataclass(frozen=True)
@@ -242,9 +241,6 @@ class SilverBox:
     h: float
     confidence: float | None = None
     attrs: Mapping[str, int | bool | None] = field(default_factory=dict)
-    origin: str = BoxOrigin.SOURCE
-    is_class_corrected: bool = False
-    is_geometry_corrected: bool = False
 
 
 @dataclass(frozen=True)

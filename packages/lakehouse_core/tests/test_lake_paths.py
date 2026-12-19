@@ -17,3 +17,4 @@ def test_each_layer_and_group_has_its_own_directory() -> None:
     )
     assert paths.config_dir("classes") == UPath("memory://lake/config/classes")
     assert paths.media_dir("images") == UPath("memory://lake/media/images")
+    assert paths.studio_dir("coco_events") == UPath("memory://lake/studio/coco_events")

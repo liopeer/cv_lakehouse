@@ -132,9 +132,8 @@ class ExportLabeler(ImageLabeler):
             targets=self.target_map.targets,
             statuses=coverage.statuses,
             boxes=collapse.boxes,
-            # With the filter on, every candidate allows commercial use. See
-            # `read_group_gold`.
-            image_commercial_use=True,
+            image_commercial_use=image.image_key
+            not in self.golds[image.group].non_commercial_keys,
         )
 
 
