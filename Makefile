@@ -8,7 +8,7 @@
 UV_RUN := uv run --frozen
 
 .PHONY: help sync lock license-headers format format-check lint lint-fix typecheck test \
-	defs dev api image check clean
+	defs dev api fetch-release image check clean
 
 help:  ## List targets.
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -67,6 +67,9 @@ dev: sync  ## Start the Dagster UI on port 3000.
 
 api: sync  ## Serve gold over HTTP on port 8000.
 	$(UV_RUN) uvicorn --factory lakehouse_cv.gold_api.app:create_app_from_env --port 8000
+
+fetch-release: sync  ## Download an export release and its images: SPEC=, OUT=, RELEASE= (latest).
+	$(UV_RUN) cv-lakehouse-fetch-release $(SPEC) --out $(OUT) $(if $(RELEASE),--release $(RELEASE)) --print-config
 
 image:  ## Build the Dagster code location image, as the release does.
 	docker build -f domains/cv/Dockerfile -t cv_lakehouse:dev .
