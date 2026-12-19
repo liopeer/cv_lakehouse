@@ -25,6 +25,7 @@ RELEASE_MANIFEST = "_release.json"
 BUILD_MANIFEST = "_build.json"
 CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
+COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -96,6 +97,13 @@ class ClassesManifest(BuildManifest):
 
     code_version: str
     tables: list[str]
+
+
+class CoverageRulesManifest(BuildManifest):
+    """The coverage rules, expanded on the classes of one build and checked."""
+
+    code_version: str
+    classes_build_id: str
 
 
 class SilverManifest(BuildManifest):
