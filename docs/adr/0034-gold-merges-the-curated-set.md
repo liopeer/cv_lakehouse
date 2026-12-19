@@ -27,6 +27,8 @@ a confirmation. Some details stay open:
 
 1. Each gold group reads the build of `silver/curated` that Dagster recorded. It joins
    the curated rows on the image keys of the group. The build id of gold digests it.
+   If `silver/curated` has no build, gold merges no curated row, and its build id
+   records `none`.
 2. An image with any curated row goes through the merge of one image, also when one set
    holds it.
 3. A box that a tombstone supersedes leaves the merge with no vote.

@@ -455,7 +455,7 @@ Gold merges `silver/curated` into every group. See
 | `findings.parquet` | one per finding to check, such as a contested box |
 
 A new build of `silver/curated` rebuilds every gold group, as its build id holds the
-events of every group.
+events of every group. If `silver/curated` has no build, gold merges no curated row.
 
 ```bash
 build=$(jq -r .build_id "$CV_LAKEHOUSE_ROOT/gold/coco/_gold.json")

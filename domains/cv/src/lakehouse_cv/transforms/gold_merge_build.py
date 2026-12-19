@@ -85,6 +85,7 @@ from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
+from lakehouse_cv.transforms.curated_set import CuratedSet, write_curated_set
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     publish_build,
@@ -142,10 +143,11 @@ class GoldGroupInputs:
     classes_build_id: str
     coverage_rules_build_id: str
     image_files_build_ids: Mapping[str, str]
-    curated_build_id: str
     # None when the asset has no build. The uplift check then skips.
     class_embeddings_build_id: str | None = None
     crop_embeddings_build_id: str | None = None
+    # None when the asset has no build. Gold then merges no curated row.
+    curated_build_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -222,7 +224,7 @@ def derive_gold_group_build_id(*, code_version: str, inputs: GoldGroupInputs) ->
                 f"silver/{name}/{build_id}"
                 for name, build_id in sorted(inputs.silver_build_ids.items())
             ),
-            f"silver/{CURATED_DATASET}/{inputs.curated_build_id}",
+            f"silver/{CURATED_DATASET}/{inputs.curated_build_id or 'none'}",
             f"class_embeddings/{inputs.class_embeddings_build_id or 'none'}",
             f"crop_embeddings/{inputs.crop_embeddings_build_id or 'none'}",
         ]
@@ -286,10 +288,15 @@ def build_gold_group(
         trust=trust, tree=tree, set_names=[*names, CURATED_DATASET]
     )
     curated_dir = paths.silver_dir(CURATED_DATASET)
-    curated = read_media_build(
-        layer_dir=curated_dir, build_id=inputs.curated_build_id, model=CuratedManifest
+    curated = (
+        None
+        if inputs.curated_build_id is None
+        else read_media_build(
+            layer_dir=curated_dir,
+            build_id=inputs.curated_build_id,
+            model=CuratedManifest,
+        )
     )
-    curated_build_dir = build_dir(layer_dir=curated_dir, build_id=curated.build_id)
     rules_dir = paths.config_dir("coverage_rules")
     read_media_build(
         layer_dir=rules_dir,
@@ -392,6 +399,13 @@ def build_gold_group(
             silver_boxes=silver_files["boxes"],
             silver_coverage=silver_files["coverage"],
         )
+        if curated is None:
+            curated_build_dir = UPath(scratch) / "curated"
+            write_curated_set(curated=CuratedSet(), curated_build_dir=curated_build_dir)
+        else:
+            curated_build_dir = build_dir(
+                layer_dir=curated_dir, build_id=curated.build_id
+            )
         _load_curated(connection=connection, curated_build_dir=curated_build_dir)
         merged_path = Path(scratch) / "merged.parquet"
         findings_path = Path(scratch) / "findings.parquet"
@@ -448,20 +462,26 @@ def build_gold_group(
                 )
                 for name, silver in silvers.items()
             ),
-            GoldInput(
-                dataset=CURATED_DATASET,
-                silver_build_id=curated.build_id,
-                silver_code_version=curated.code_version,
-                license=CURATED_LICENSE,
-                commercial_use=True,
-                last_event=curated.last_events.get(group),
+            *(
+                ()
+                if curated is None
+                else (
+                    GoldInput(
+                        dataset=CURATED_DATASET,
+                        silver_build_id=curated.build_id,
+                        silver_code_version=curated.code_version,
+                        license=CURATED_LICENSE,
+                        commercial_use=True,
+                        last_event=curated.last_events.get(group),
+                    ),
+                )
             ),
         ],
         trust_build_id=inputs.trust_build_id,
         classes_build_id=inputs.classes_build_id,
         coverage_rules_build_id=inputs.coverage_rules_build_id,
         image_files_build_ids=dict(sorted(inputs.image_files_build_ids.items())),
-        last_event=curated.last_events.get(group),
+        last_event=None if curated is None else curated.last_events.get(group),
         class_embeddings_build_id=inputs.class_embeddings_build_id,
         crop_embeddings_build_id=inputs.crop_embeddings_build_id,
     )
