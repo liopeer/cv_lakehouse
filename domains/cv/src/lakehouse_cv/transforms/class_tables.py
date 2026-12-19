@@ -22,6 +22,7 @@ import pyarrow as pa
 from upath import UPath
 
 from lakehouse_core.parquet_files import read_parquet_table
+from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import (
     CLASS_EDGE_SCHEMA,
     CLASS_SCHEMA,
@@ -281,6 +282,14 @@ def find_class_problems(
         )
         if cycle is not None:
             problems.append(f"class_edges: the {relation} cycle {' -> '.join(cycle)}")
+    tree = ClassTree.from_tables(
+        classes=tables["classes"], class_edges=tables["class_edges"]
+    )
+    problems.extend(
+        f"target_classes: {target} is an is_a ancestor of the target {name}"
+        for name in sorted(tree.targets)
+        for target in sorted(tree.is_a_ancestors(name) & tree.targets)
+    )
     mapped_by = {member.value for member in MappedBy}
     for row in source_map:
         where = f"source_class_map: {row['dataset']}/{row['source_class']}"

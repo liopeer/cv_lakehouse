@@ -68,6 +68,9 @@ class BronzeSource(PublishedSource[CvBronzeManifest], Protocol):
 
     spec: DatasetSpec
     published_files: tuple[PublishedFile, ...]
+    # The published paths of the archives that hold the images of the dataset. Other
+    # archives hold no image, or images that are not the dataset, such as masks.
+    image_archives: tuple[str, ...]
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath: ...
 
@@ -119,6 +122,7 @@ class AnnotationOnlySource(BronzeSource, Protocol):
     """
 
     image_source_name: str
+    image_archives: tuple[str, ...] = ()
 
     def annotation_file(self, bronze_dir: UPath, split: str) -> UPath: ...
 

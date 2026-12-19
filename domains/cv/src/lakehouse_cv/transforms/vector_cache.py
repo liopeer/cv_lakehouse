@@ -56,6 +56,10 @@ class VectorFormat:
     def row_columns(self) -> list[str]:
         return [name for name in self.schema.names if name != EMBEDDING_COLUMN]
 
+    @property
+    def stored_schema(self) -> pa.Schema:
+        return self.schema.with_metadata(self.footer)
+
 
 def holds_vectors_of_format(*, vector_format: VectorFormat, path: UPath) -> bool:
     """Tell a vector file whose schema and footer are those of the format."""
@@ -71,9 +75,7 @@ def holds_vectors_of_format(*, vector_format: VectorFormat, path: UPath) -> bool
 
 
 def open_vector_writer(*, vector_format: VectorFormat, path: UPath) -> pq.ParquetWriter:
-    return open_parquet_writer(
-        path=path, schema=vector_format.schema.with_metadata(vector_format.footer)
-    )
+    return open_parquet_writer(path=path, schema=vector_format.stored_schema)
 
 
 def list_vector_files(*, vector_format: VectorFormat, cache_dir: UPath) -> list[UPath]:
@@ -224,14 +226,14 @@ def count_rows(*, connection: duckdb.DuckDBPyConnection, table_name: str) -> int
 
 
 class PartWriter:
-    """Write vectors into parts of at most `ROWS_PER_PART` rows.
+    """Write rows into parts of at most `ROWS_PER_PART` rows.
 
     A part is written under a temporary name, and gets its own name once it is closed,
     so every file that ends in `.parquet` is whole.
     """
 
-    def __init__(self, *, vector_format: VectorFormat, cache_dir: UPath) -> None:
-        self._vector_format = vector_format
+    def __init__(self, *, schema: pa.Schema, cache_dir: UPath) -> None:
+        self._schema = schema
         self._cache_dir = cache_dir
         self._writer: pq.ParquetWriter | None = None
         self._writing: UPath | None = None
@@ -242,9 +244,7 @@ class PartWriter:
             return
         if self._writer is None:
             self._writing = self._cache_dir / f"part-{uuid.uuid4().hex}.writing"
-            self._writer = open_vector_writer(
-                vector_format=self._vector_format, path=self._writing
-            )
+            self._writer = open_parquet_writer(path=self._writing, schema=self._schema)
         self._writer.write_batch(batch, row_group_size=EMBEDDING_ROWS_PER_ROW_GROUP)
         self._rows += batch.num_rows
         if self._rows >= ROWS_PER_PART:
