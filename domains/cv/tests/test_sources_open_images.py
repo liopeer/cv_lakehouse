@@ -7,12 +7,14 @@ from pathlib import Path
 import pytest
 from upath import UPath
 
-from lakehouse_cv.sources.base import read_raw_images
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.sources.base import RawCoverage, read_raw_images
 from lakehouse_cv.sources.open_images import (
     OpenImagesSource,
     build_image_file_name,
     is_instance_box,
     read_rows_by_image,
+    read_verified_labels,
 )
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 from tests.fixtures import OPEN_IMAGES_HEADER, _open_images_row, read_class_by_source
@@ -149,3 +151,28 @@ def test_rejects_a_csv_that_is_not_grouped_by_image(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="aaa repeats"):
         list(read_rows_by_image(UPath(annotation_file)))
+
+
+def test_the_verified_labels_claim_coverage_in_any_order(tmp_path: Path) -> None:
+    images = list(
+        OpenImagesSource().read_raw_images(
+            bronze_dir=_fixture(tmp_path), split="validation"
+        )
+    )
+    (image,) = images
+    assert sorted(
+        image.coverage, key=lambda claim: (claim.source_class, claim.status)
+    ) == [
+        RawCoverage(source_class="/m/01jfm_", status=CoverageStatus.EXHAUSTIVE),
+        RawCoverage(source_class="/m/04yx4", status=CoverageStatus.ABSENT),
+        RawCoverage(source_class="/m/0dzct", status=CoverageStatus.EXHAUSTIVE),
+        RawCoverage(source_class="/m/0dzct", status=CoverageStatus.PARTIAL),
+        RawCoverage(source_class="/m/0unmapped", status=CoverageStatus.EXHAUSTIVE),
+    ]
+
+
+def test_an_image_without_a_verified_label_claims_nothing(tmp_path: Path) -> None:
+    labels = read_verified_labels(
+        _fixture(tmp_path) / "test-annotations-human-imagelabels-boxable.csv"
+    )
+    assert labels.build_coverage("ccc") == ()

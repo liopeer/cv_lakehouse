@@ -30,7 +30,8 @@ from labelformat.model.object_detection import (
 )
 from upath import UPath
 
-from lakehouse_cv.sources.base import RawBox, RawImage
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.sources.base import RawBox, RawCoverage, RawImage
 
 type CocoObject = dict[str, Any]
 
@@ -93,6 +94,15 @@ def build_crowd_flagged_box(*, annotation: CocoObject, source_class: str) -> Raw
         xywh=annotation["bbox"],
         source_class=source_class,
         attrs={"attr_is_group_of": bool(annotation["iscrowd"])},
+    )
+
+
+def build_crowd_coverage(boxes: Iterable[RawBox]) -> tuple[RawCoverage, ...]:
+    """Claim partial for the class of each crowd region, as it covers instances."""
+    crowded = {box.source_class for box in boxes if box.attrs.get("attr_is_group_of")}
+    return tuple(
+        RawCoverage(source_class=source_class, status=CoverageStatus.PARTIAL)
+        for source_class in sorted(crowded)
     )
 
 
