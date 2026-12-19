@@ -5,7 +5,8 @@
 """The tables and the triggers that the sync and the export add to LightlyStudio.
 
 LightlyStudio records no change. So triggers log every write of a curator to a box in
-`edit_log`, and the export publishes the logged boxes as event files. The sync marks its
+`edit_log`, and every link and unlink of the review tag, and the export publishes the
+logged boxes and reviews as event files. The sync marks its
 own writes with `lakehouse.origin`, and the triggers skip them.
 
 The triggers also guard a box that a curator edited after the last edit that gold
@@ -29,6 +30,11 @@ GOLD_LOG_SEQUENCE_SETTING = "lakehouse.gold_log_sequence"
 # The tables of LightlyStudio that hold a box. A relabel writes `annotation_base`, and a
 # move writes `object_detection_annotation`.
 BOX_TABLES = ("annotation_base", "object_detection_annotation")
+# The table of LightlyStudio that links a tag to a sample.
+TAG_LINK_TABLE = "sampletaglinktable"
+# The kinds of a log entry: a write to a box, or a link or unlink of the review tag.
+BOX_KIND = "box"
+REVIEW_KIND = "review"
 
 _STATEMENTS = (
     f"create schema if not exists {SYNC_SCHEMA}",
@@ -140,6 +146,11 @@ _STATEMENTS = (
     create index if not exists edit_log_sample_id
     on {SYNC_SCHEMA}.edit_log (sample_id, sequence)
     """,
+    # A review entry names the image as its sample. An entry before reviews is a box.
+    f"""
+    alter table {SYNC_SCHEMA}.edit_log
+    add column if not exists kind text not null default '{BOX_KIND}'
+    """,
     # An event file never changes. The bytes that the lake pinned stay the bytes that
     # the export serves.
     f"""
@@ -157,6 +168,11 @@ _STATEMENTS = (
         content bytea not null,
         primary key (dataset, sequence)
     )
+    """,
+    # The version of the event schema of each file. A file before version 2 is 1.
+    f"""
+    alter table {SYNC_SCHEMA}.event_file
+    add column if not exists schema_version integer not null default 1
     """,
     # A curator write: log it. A box that a curator moves loses its vector, as the
     # vector shows the old crop. The sync loads the new vector once gold holds the move.
@@ -200,12 +216,38 @@ _STATEMENTS = (
         if exists (
             select from {SYNC_SCHEMA}.edit_log
             where sample_id = edited.sample_id
+              and kind = '{BOX_KIND}'
               and sequence > current_setting('{GOLD_LOG_SEQUENCE_SETTING}')::bigint
         ) then
             return null;
         end if;
         return edited;
     end $$
+    """,
+    # A curator links or unlinks the review tag of a dataset: log a review of the
+    # image. The export reads the state of the link when it publishes.
+    f"""
+    create or replace function {SYNC_SCHEMA}.log_review_tag() returns trigger
+    language plpgsql as $$
+    declare
+        linked record;
+    begin
+        if tg_op = 'DELETE' then linked := old; else linked := new; end if;
+        if exists (
+            select from {SYNC_SCHEMA}.review_tag where tag_id = linked.tag_id
+        ) then
+            insert into {SYNC_SCHEMA}.edit_log (sample_id, image_id, kind)
+            values (linked.sample_id, linked.sample_id, '{REVIEW_KIND}');
+        end if;
+        return null;
+    end $$
+    """,
+    f"""
+    create or replace trigger lakehouse_log_review_tag
+    after insert or delete on {TAG_LINK_TABLE}
+    for each row
+    when (current_setting('{ORIGIN_SETTING}', true) is distinct from '{SYNC_ORIGIN}')
+    execute function {SYNC_SCHEMA}.log_review_tag()
     """,
     *(
         statement

@@ -55,6 +55,7 @@ from cv_lakehouse_studio.studio_datasets import (
     name_read_only_dataset,
 )
 from cv_lakehouse_studio.sync_state import (
+    BOX_KIND,
     GOLD_LOG_SEQUENCE_SETTING,
     ORIGIN_SETTING,
     SYNC_ORIGIN,
@@ -377,6 +378,7 @@ _LATER_EDIT = f"""
 exists (
     select from {SYNC_SCHEMA}.edit_log edit
     where edit.sample_id = {{box_id}}
+      and edit.kind = '{BOX_KIND}'
       and edit.sequence > current_setting('{GOLD_LOG_SEQUENCE_SETTING}')::bigint
 )
 """
@@ -713,6 +715,7 @@ join sample on sample.sample_id = staged.sample_id
 where not exists (
     select from {SYNC_SCHEMA}.edit_log edit
     where edit.sample_id = staged.sample_id
+      and edit.kind = '{BOX_KIND}'
       and edit.sequence > :gold_log_sequence
 )
 on conflict (sample_id, embedding_model_id) do update

@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Serve the event files of the curator edits to the lakehouse.
+"""Serve the event files of the curator edits and reviews to the lakehouse.
 
-The asset `bronze/<dataset>_corrections` reads the listing, and then each file that it
-does not hold. A listing first publishes the edits that the log holds after the last
-file, so a run of that asset takes what the curators changed up to that moment.
+The asset `studio/<group>_events` reads the listing of the dataset `gold.<group>`, and
+then each file that it does not hold. A listing first publishes the edits that the log
+holds after the last file, so a run of that asset takes what the curators changed up to
+that moment. Only a gold dataset has events: a read-only dataset erases its edits, and
+the datasets from before the groups name no image key.
 
 Nothing here authenticates. Keep it on a private network.
 """
@@ -24,6 +26,7 @@ from cv_lakehouse_studio.edit_events import (
     read_chain_id,
     read_event_file_content,
 )
+from cv_lakehouse_studio.studio_datasets import GOLD_DATASET_PREFIX, is_read_only
 
 PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
 
@@ -43,8 +46,16 @@ def create_export_app(*, database_url: str) -> FastAPI:
     def check_health() -> dict[str, str]:
         return {"status": "ok"}
 
+    def reject_dataset_without_events(dataset: str) -> None:
+        if is_read_only(dataset) or not dataset.startswith(f"{GOLD_DATASET_PREFIX}."):
+            raise HTTPException(
+                status_code=404,
+                detail=f"{dataset} is no gold dataset, so it has no events.",
+            )
+
     @app.get("/v1/datasets/{dataset}/events")
     def list_dataset_events(dataset: str) -> dict:
+        reject_dataset_without_events(dataset)
         with connect() as connection:
             try:
                 publish_event_file_if_new(connection=connection, dataset=dataset)
@@ -67,6 +78,7 @@ def create_export_app(*, database_url: str) -> FastAPI:
 
     @app.get("/v1/datasets/{dataset}/events/{event_file_id}/" + EVENTS_FILE)
     def read_event_file(dataset: str, event_file_id: str) -> Response:
+        reject_dataset_without_events(dataset)
         with connect() as connection:
             content = read_event_file_content(
                 connection=connection, dataset=dataset, event_file_id=event_file_id
@@ -93,4 +105,5 @@ def _describe_event_file(dataset: str, event_file: EventFile) -> dict:
         ),
         "size": event_file.size,
         "sha256": event_file.sha256,
+        "schema_version": event_file.schema_version,
     }
