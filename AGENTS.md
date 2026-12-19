@@ -67,9 +67,9 @@ ADR 0021 gives each layer one job.
 | gold | Merge every annotation set on the same pixels. |
 | exports | Sample gold for an export spec, with its target classes. |
 
-The groups `config` and `media` sit beside the layers. `config` holds the classes, the
-coverage rules, the trust and the export specs. `media` holds the image hashes and the
-vectors.
+The groups `config`, `media` and `studio` sit beside the layers. `config` holds the
+classes, the coverage rules, the trust and the export specs. `media` holds the image
+hashes and the vectors. `studio` holds the event files of the curators (ADR 0028).
 
 ## Outside inputs
 
@@ -82,6 +82,10 @@ applies in every group.
 - Download the files, or link a complete copy. A linked copy must hold every published
   part, or the link fails.
 - Read the files only through the manifest of the build that Dagster recorded.
+
+An asset `studio/<group>_events` lists its files at run time. Its files are the event
+files that the LightlyStudio export publishes. Take the size, the checksum and the schema
+version of each file from the listing.
 
 ## Bronze
 
@@ -97,10 +101,6 @@ so bronze decides nothing about the content.
 - Put every decision about the content in silver.
 
 A source lists its files in `published_files`. It holds no download code.
-
-A corrections asset lists its files at run time. Its files are the event files that the
-LightlyStudio export publishes. Take the size and the checksum of each file from the
-listing.
 
 ## Commands
 
