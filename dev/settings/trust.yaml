@@ -6,9 +6,6 @@
 # Trust of each annotation set, per class subtree. curated always wins and takes no rank.
 match_iou: 0.70
 uplift_iou: 0.85
-# An uplift needs the crop vector to agree with the finer class, within the margin.
-embedding_check: true
-embedding_uplift_margin: 0.03
 ranks:
   - {dataset: coco, class_name: null, rank: 50}
   - {dataset: lvis, class_name: null, rank: 60}

@@ -16,7 +16,9 @@ from lakehouse_cv.contract.pixel_groups import PixelGroup
 from lakehouse_cv.defs import config, config_settings
 from lakehouse_cv.defs import gold as gold_defs
 from lakehouse_cv.defs import silver as silver_defs
+from lakehouse_cv.defs.class_embeddings import CONFIG_CLASS_EMBEDDINGS_KEY
 from lakehouse_cv.defs.media import build_image_files_asset
+from lakehouse_cv.defs.media_embeddings import CROP_EMBEDDINGS_KEY
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
@@ -152,3 +154,25 @@ def test_a_gold_group_rejects_a_set_of_another_group(
     )
 
     assert not result.success
+
+
+def test_a_gold_group_builds_when_no_embedding_asset_has_a_build(
+    group_lake: CvLakeResource,
+) -> None:
+    asset = gold_defs.build_gold_group_asset(PixelGroup.COCO)
+    assert {CONFIG_CLASS_EMBEDDINGS_KEY, CROP_EMBEDDINGS_KEY} <= set(
+        asset.dependency_keys
+    )
+
+    result = materialize_assets(lake=group_lake, assets=[asset])
+
+    materialization = result.asset_materializations_for_node(asset.op.name)[0]
+    embedding_check = materialization.metadata["embedding_check"]
+    assert isinstance(embedding_check, dg.JsonMetadataValue)
+    summary = embedding_check.data
+    assert isinstance(summary, dict)
+    assert (summary["state"], summary["checked"]) == ("unavailable", 0)
+    manifest = read_gold_group_manifest(paths=group_lake.paths, group="coco")
+    assert manifest is not None
+    assert manifest.class_embeddings_build_id is None
+    assert manifest.crop_embeddings_build_id is None
