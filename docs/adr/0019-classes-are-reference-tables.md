@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0019: The classes are reference tables
 
-- Status: accepted
+- Status: accepted. Rules 1, 3, 5, 7 and 10 are superseded by 0020. Rule 4 is superseded by 0023. The layer names of rules 7 and 9 are superseded by 0021.
 - Date: 2026-12-06
 
 ## Context

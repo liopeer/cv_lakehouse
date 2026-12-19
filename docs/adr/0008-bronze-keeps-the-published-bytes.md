@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0008: Bronze keeps the bytes as the publisher distributes them
 
-- Status: accepted
+- Status: superseded by 0022
 - Date: 2026-10-03
 
 ## Context

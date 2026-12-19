@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0020: The classes are WordNet synsets
 
-- Status: accepted
+- Status: accepted. The layer names of rules 8 and 9 are superseded by 0021.
 - Date: 2026-12-06
 
 ## Context

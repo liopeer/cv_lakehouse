@@ -47,30 +47,57 @@ Before you change a boundary between packages, layers or deployments, read `docs
 If the change makes a new decision, add a record in the same pull request. Do not
 edit an accepted record. Supersede it with a new one.
 
+## Plan
+
+The plan for the next milestones is at
+https://claude.ai/artifact/GWDRokvQsdT6TBSFxBXHwV. Read it before you start a
+milestone. It is private to its owner.
+
+## Layers
+
+ADR 0021 gives each layer one job.
+
+| Layer | Job |
+| --- | --- |
+| bronze | Pin the raw annotations of a publisher. |
+| silver | Normalise one annotation set. Never read another set. |
+| gold | Merge every annotation set on the same pixels. |
+| exports | Sample gold for an export spec, with its target classes. |
+
+The groups `config` and `media` sit beside the layers. `config` holds the classes, the
+coverage rules, the trust and the export specs. `media` holds the image hashes and the
+vectors.
+
+## Outside inputs
+
+An input from outside the DAG enters through one asset that pins it (ADR 0022). This
+applies in every group.
+
+- Pin every file to a size and a checksum, and verify it.
+- If a later listing disagrees with a pin, fail the run.
+- Never change or delete a pinned file.
+- Download the files, or link a complete copy. A linked copy must hold every published
+  part, or the link fails.
+- Read the files only through the manifest of the build that Dagster recorded.
+
 ## Bronze
 
-Bronze holds a dataset exactly as its publisher distributes it. Many use cases read it,
+Bronze pins a dataset exactly as its publisher distributes it. Many use cases read it,
 so bronze decides nothing about the content.
 
-- Download every file that the publisher publishes. Skip nothing, such as a split
-  without labels or an evaluation kit.
-- Keep the bytes. Do not rewrite, filter, re-encode or rename a file.
+- Pin every file that the publisher publishes. Skip nothing, such as a split without
+  labels or an evaluation kit.
+- Do not rewrite, filter, re-encode or rename a file.
 - Reproduce a manual download: each file at its published name, each archive unpacked
   beside itself.
 - Keep every archive after it is unpacked.
-- Pin every file to a size and a checksum, and verify it.
-- A linked copy must hold every published part, or the link fails.
 - Put every decision about the content in silver.
 
 A source lists its files in `published_files`. It holds no download code.
 
-A corrections asset is the one exception to the static file list. Its files are the
-event files that the LightlyStudio export publishes, so the list is not known before the
-run. The same rules apply at the download:
-
-- Take the size and the checksum of each file from the listing, and verify them.
-- Pin them in the manifest. A later listing that disagrees with a pin fails the run.
-- Never change or delete an event file that bronze holds.
+A corrections asset lists its files at run time. Its files are the event files that the
+LightlyStudio export publishes. Take the size and the checksum of each file from the
+listing.
 
 ## Commands
 

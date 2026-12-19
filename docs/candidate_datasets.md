@@ -66,12 +66,14 @@ bystander faces in other Aria recordings.
 
 Each dataset labels only some classes. COCO labels persons and no faces, and TextOCR
 labels text and no faces. A model that trains on two of them learns an unlabelled face
-as background. Before gold mixes them, each dataset has to state the classes that it
-labels completely.
+as background. So each dataset states the classes that it labels completely, as coverage.
+See [ADR 0023](adr/0023-coverage-says-what-a-missing-box-means.md).
 
-Some datasets publish this per image: LVIS lists the categories that are not labelled
-completely on each image, and Open Images lists the labels that annotators verified as
-present or absent.
+- A rule per dataset and class subtree goes in `config/coverage_rules.csv`, with a
+  reason.
+- A list per image becomes coverage exceptions in silver. LVIS lists the absent
+  categories and the categories that are not labelled completely on each image. Open
+  Images lists the labels that annotators verified as present or absent.
 
 ## Avoid
 

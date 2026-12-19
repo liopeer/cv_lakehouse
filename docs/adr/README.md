@@ -53,3 +53,6 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0018](0018-gold-holds-the-target-classes.md) | Gold holds only the target classes |
 | [0019](0019-classes-are-reference-tables.md) | The classes are reference tables |
 | [0020](0020-classes-are-wordnet-synsets.md) | The classes are WordNet synsets |
+| [0021](0021-the-layers-hold-annotations.md) | The layers hold annotations, and config and media sit beside them |
+| [0022](0022-an-outside-input-is-pinned-where-it-enters.md) | An input from outside the DAG is pinned where it enters |
+| [0023](0023-coverage-says-what-a-missing-box-means.md) | Coverage says what a missing box means |
