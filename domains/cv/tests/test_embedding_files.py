@@ -25,19 +25,19 @@ from lakehouse_cv.contract.silver_tables import (
     SilverBox,
     SilverImage,
 )
-from lakehouse_cv.transforms import embedding_files
+from lakehouse_cv.transforms import embedding_files, vector_cache
 from lakehouse_cv.transforms.embedding_files import (
     CROP_VECTORS,
     IMAGE_VECTORS,
     SplitVectorFiles,
     VectorCount,
     VectorTable,
-    split_key_ranges,
     write_vectors,
 )
 from lakehouse_cv.transforms.embeddings import Crop
 from lakehouse_cv.transforms.progress_log import ProgressLog
 from lakehouse_cv.transforms.silver_writer import write_split
+from lakehouse_cv.transforms.vector_cache import split_key_ranges
 from tests.fakes import FakeEmbedder
 
 NUM_IMAGES = 20
@@ -184,7 +184,7 @@ def test_a_stopped_run_keeps_every_closed_part(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(target=embedding_files, name="ITEMS_PER_REQUEST", value=4)
-    monkeypatch.setattr(target=embedding_files, name="ROWS_PER_PART", value=4)
+    monkeypatch.setattr(target=vector_cache, name="ROWS_PER_PART", value=4)
     _write_silver(tmp_path)
 
     with pytest.raises(expected_exception=ConnectionError):
@@ -236,7 +236,7 @@ def test_a_vector_of_another_model_or_version_is_embedded_again(
 def test_the_target_is_written_in_ranges_of_the_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(target=embedding_files, name="ROWS_PER_RANGE", value=1)
+    monkeypatch.setattr(target=vector_cache, name="ROWS_PER_RANGE", value=1)
     _write_silver(tmp_path)
 
     count = _write(tmp_path, FakeEmbedder())
@@ -256,7 +256,7 @@ def test_the_key_ranges_cover_every_string() -> None:
         upper == lower
         for (_, upper), (lower, _) in zip(ranges, ranges[1:], strict=False)
     )
-    assert len(split_key_ranges(16 * embedding_files.ROWS_PER_RANGE + 1)) == 256
+    assert len(split_key_ranges(16 * vector_cache.ROWS_PER_RANGE + 1)) == 256
 
 
 def test_the_progress_log_reports_the_rate_and_the_time_left() -> None:
