@@ -502,6 +502,17 @@ def test_a_new_curated_build_gives_a_new_gold_build(store: LakeStore) -> None:
     assert derive_fixture_key("deleted") in _boxes_by_image(store, second)
 
 
+def test_gold_without_a_curated_build_merges_no_curated_row(store: LakeStore) -> None:
+    with_curated = _build_curated(store)
+    inputs = write_group_lake(store=store, images=CURATED_IMAGES)
+    build = _build(store=store, inputs=replace(inputs, curated_build_id=None))
+
+    assert build.manifest.build_id != with_curated.manifest.build_id
+    assert "curated" not in {item.dataset for item in build.manifest.inputs}
+    assert build.manifest.last_event is None
+    assert derive_fixture_key("deleted") in _boxes_by_image(store, build)
+
+
 PERSON_VECTOR = [1.0, 0.0]
 BABY_VECTOR = [0.0, 1.0]
 # The COCO person of fixture image 02 wins, and the LVIS baby uplifts it.
