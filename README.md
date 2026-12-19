@@ -450,6 +450,19 @@ Gold merges `silver/curated` into every group. See
 | `boxes.parquet` | one per merged box, with its members and its resolution |
 | `coverage.parquet` | one per image and class that a set claims exhaustive, absent or partial |
 | `findings.parquet` | one per finding to check, such as a contested box |
+| `work_queue.parquet` | one per image with a finding, in the order to review them |
+
+The work queue puts a test image first, then a val image, then a train image. Within a
+role, an image with more findings comes first. `priority` is the place in the queue,
+from 1. `wanted_classes` names the classes that a curator boxes or checks:
+
+| Check | Wanted class |
+| --- | --- |
+| `parent_without_part` | the part, such as the face in a head box |
+| `part_outside_parent` | the classes of the parent boxes on the image |
+| `contested` | the class of the contested box |
+| `review_box_missing` | the classes that the curator reviewed on the image |
+| any other check | none |
 
 A new build of `silver/curated` rebuilds every gold group, as its build id holds the
 events of every group. If `silver/curated` has no build, gold merges no curated row.
@@ -566,6 +579,7 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 | `/v1/boxes` | one per box |
 | `/v1/embeddings` | `image_key` and the MobileCLIP vector of the image |
 | `/v1/crop_embeddings` | `box_id` and the MobileCLIP vector of the box crop |
+| `/v1/work_queue` | one per image with a finding, by `priority`. Needs one `group`. Takes `check`, `limit`, `after` |
 
 | Parameter | Selects |
 | --- | --- |
@@ -599,6 +613,10 @@ the order of their key: `image_key` for the images, `box_id` for the boxes. A fu
 carries `next_after`, and the next request sends it as `after`. A page of vectors can
 hold fewer rows than `limit` and still carry it, as a key can lack a vector. Read until
 a page has no `next_after`.
+
+`/v1/work_queue` serves the draft of one group, and takes no other image parameter.
+`check` selects the images with a finding of one of these checks. Its `next_after` is
+the `priority` of the last row.
 
 The answer is JSON. With `Accept: application/vnd.apache.arrow.stream` it is an Arrow
 IPC stream in the gold schema, and the cursor is in the `X-Next-After` header.
@@ -718,6 +736,7 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/boxes.parquet        one row per merged box
     builds/<id>/coverage.parquet     one row per image and claimed class
     builds/<id>/findings.parquet     one row per finding of the merge
+    builds/<id>/work_queue.parquet   one row per image with a finding, by priority
   gold/releases/<number>/<group>/    the frozen val and test rows of one release
   exports/<spec>/
     _export.json                     the current build
