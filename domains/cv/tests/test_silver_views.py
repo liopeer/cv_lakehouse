@@ -4,6 +4,7 @@
 #
 """Serve one silver set for a read-only view in LightlyStudio."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pyarrow as pa
@@ -13,6 +14,12 @@ from fastapi.testclient import TestClient
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.gold_api.app import create_app
 from lakehouse_cv.gold_api.arrow_responses import ARROW_STREAM_MEDIA_TYPE
+from lakehouse_cv.gold_api.silver_queries import (
+    ServedSilverSet,
+    SilverViewCache,
+    find_served_silver_set,
+)
+from lakehouse_cv.settings import CvLakePaths
 from tests.gold_group_lake import (
     GROUP_IMAGES,
     IMAGE_ROOTS,
@@ -124,3 +131,40 @@ def test_a_page_comes_as_an_arrow_stream_on_request(client: TestClient) -> None:
     table = pa.ipc.open_stream(response.content).read_all()
     assert "members" in table.schema.names
     assert table.num_rows > 0
+
+
+def test_a_new_view_removes_the_view_of_an_older_build(
+    lake: CvLakeResource, tmp_path: Path
+) -> None:
+    build_fixture_group(store=lake.store)
+    stale = tmp_path / "views" / "coco-0000000000000000"
+    stale.mkdir(parents=True)
+    client = TestClient(
+        create_app(store=lake.store, silver_cache_dir=tmp_path / "views")
+    )
+    assert client.get("/v1/silver/coco/images/count").status_code == 200
+    assert not stale.exists()
+    assert [path.name.split("-")[0] for path in (tmp_path / "views").iterdir()] == [
+        "coco"
+    ]
+
+
+def test_parallel_requests_join_a_view_once(
+    lake: CvLakeResource, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build_fixture_group(store=lake.store)
+    cache = SilverViewCache(store=lake.store, cache_dir=tmp_path / "views")
+    write_view = cache._write_view
+    calls = []
+
+    def count_write_view(*, served: ServedSilverSet, target_dir: Path) -> None:
+        calls.append(served)
+        write_view(served=served, target_dir=target_dir)
+
+    monkeypatch.setattr(cache, "_write_view", count_write_view)
+    served = find_served_silver_set(paths=CvLakePaths(lake.store.root), name="coco")
+    assert served is not None
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        located = list(executor.map(cache.locate, [served] * 4))
+    assert len(calls) == 1
+    assert len(set(located)) == 1
