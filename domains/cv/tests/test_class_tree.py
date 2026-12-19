@@ -83,3 +83,29 @@ def test_each_class_maps_to_its_nearest_target() -> None:
 
 def test_a_tie_takes_the_lowest_name() -> None:
     assert _tree().map_to_targets()["both.n.01"] == "a_target.n.01"
+
+
+def test_an_is_a_cycle_ends() -> None:
+    classes = pa.Table.from_pylist(
+        mapping=[
+            {
+                "class_name": name,
+                "display_name": name,
+                "description": name,
+                "origin": "custom",
+                "is_target": name == "b.n.01",
+            }
+            for name in ("a.n.01", "b.n.01")
+        ],
+        schema=CLASS_SCHEMA,
+    )
+    edges = pa.Table.from_pylist(
+        mapping=[
+            {"child": "a.n.01", "parent": "b.n.01", "relation": "is_a"},
+            {"child": "b.n.01", "parent": "a.n.01", "relation": "is_a"},
+        ],
+        schema=CLASS_EDGE_SCHEMA,
+    )
+    tree = ClassTree.from_tables(classes=classes, class_edges=edges)
+    assert tree.is_a_ancestors("a.n.01") == {"b.n.01"}
+    assert tree.map_to_targets() == {"a.n.01": "b.n.01", "b.n.01": "b.n.01"}
