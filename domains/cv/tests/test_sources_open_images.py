@@ -10,7 +10,12 @@ from PIL import Image as PILImage
 from upath import UPath
 
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
-from lakehouse_cv.sources.base import RawCoverage, read_image_size, read_image_sizes, read_raw_images
+from lakehouse_cv.sources.base import (
+    RawCoverage,
+    read_image_size,
+    read_image_sizes,
+    read_raw_images,
+)
 from lakehouse_cv.sources.open_images import (
     OpenImagesSource,
     build_image_file_name,

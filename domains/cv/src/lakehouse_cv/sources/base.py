@@ -232,7 +232,9 @@ IMAGE_HEADER_BLOCK_BYTES = 64 * 1024
 def read_image_size(path: UPath) -> tuple[int, int]:
     """Read the width and the height from the header, without decoding the pixels."""
     with (
-        path.fs.open(path.path, mode="rb", block_size=IMAGE_HEADER_BLOCK_BYTES) as handle,
+        path.fs.open(
+            path.path, mode="rb", block_size=IMAGE_HEADER_BLOCK_BYTES
+        ) as handle,
         PILImage.open(handle) as image,
     ):
         return image.width, image.height
