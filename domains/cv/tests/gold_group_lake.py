@@ -353,9 +353,16 @@ def write_group_lake(
 
 
 def write_curated(
-    *, paths: CvLakePaths, images: Sequence[GroupImage], build_id: str
+    *,
+    paths: CvLakePaths,
+    images: Sequence[GroupImage],
+    build_id: str,
+    last_events: Mapping[str, EventMarker] | None = None,
 ) -> str:
-    """Write the curated rows of the images as a build of `silver/curated`."""
+    """Write the curated rows of the images as a build of `silver/curated`.
+
+    Without `last_events`, the build holds event 7 of the dataset of the group.
+    """
     rows = [(derive_fixture_key(image.name), image.curated) for image in images]
     curated = CuratedSet(
         boxes=tuple(
@@ -428,7 +435,9 @@ def write_curated(
             code_version="test",
             classes_build_id="classes1",
             event_builds={"coco": "none"},
-            last_events={"coco": EventMarker(chain_id="chain", log_sequence=7)},
+            last_events=dict(last_events)
+            if last_events is not None
+            else {"coco": EventMarker(chain_id="chain", log_sequence=7)},
         ),
     )
     return build_id
