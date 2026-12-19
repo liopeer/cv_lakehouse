@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Bronze assets for the corrections that curators make in LightlyStudio.
+"""The event files of the edits and reviews that curators make in LightlyStudio.
 
-LightlyStudio is outside the lakehouse. The upstream of this asset is an observation of
-the export, which Dagster never materializes. The graph stays acyclic, although the
-corrections are made on gold.
+LightlyStudio holds one dataset per gold group. It is outside the lakehouse. The
+upstream of each asset is an observation of the export, which Dagster never
+materializes. The graph stays acyclic, although the curators edit gold. See ADR 0028.
 """
 
 # Dagster resolves the resource annotations at runtime, so this module must not
@@ -16,54 +16,67 @@ import dagster as dg
 import httpx
 
 from lakehouse_core.column_schemas import build_column_schema
+from lakehouse_core.fingerprints import sha256_fingerprint
 from lakehouse_core.manifest_files import read_manifest, write_manifest
 from lakehouse_cv.contract.manifests import (
-    CORRECTIONS_MANIFEST,
-    CorrectionsManifest,
+    STUDIO_EVENTS_MANIFEST,
+    StudioEventsManifest,
 )
-from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
+from lakehouse_cv.contract.pixel_groups import PixelGroup
+from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V2
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.settings import CvLakePaths
-from lakehouse_cv.sources.correction_events import (
+from lakehouse_cv.sources.studio_events import (
     fetch_new_event_files,
     read_event_listing,
 )
-from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
 
 NO_EVENT_DATA_VERSION = "none"
 
 
-def build_corrections_key(name: str) -> dg.AssetKey:
-    return dg.AssetKey(["bronze", f"{name}_corrections"])
+def build_studio_events_key(group: str) -> dg.AssetKey:
+    return dg.AssetKey(["studio", f"{group}_events"])
 
 
-def build_studio_export_key(name: str) -> dg.AssetKey:
-    return dg.AssetKey(["lightlystudio", f"{name}_export"])
+def build_studio_export_key(group: str) -> dg.AssetKey:
+    return dg.AssetKey(["lightlystudio", f"{group}_export"])
 
 
-def read_corrections_manifest(paths: CvLakePaths, name: str) -> CorrectionsManifest:
+def read_studio_events_manifest(paths: CvLakePaths, group: str) -> StudioEventsManifest:
     """Return the manifest, or an empty one before the asset ran."""
-    path = paths.corrections_dir(name) / CORRECTIONS_MANIFEST
+    path = paths.studio_events_dir(group) / STUDIO_EVENTS_MANIFEST
     if not path.exists():
-        return CorrectionsManifest(dataset=name)
-    return read_manifest(path=path, model=CorrectionsManifest)
+        return StudioEventsManifest(group=group)
+    return read_manifest(path=path, model=StudioEventsManifest)
+
+
+def derive_events_data_version(manifest: StudioEventsManifest) -> str:
+    """Return a digest of every pinned file, or `none` for a group without one."""
+    if not manifest.event_files:
+        return NO_EVENT_DATA_VERSION
+    return sha256_fingerprint(
+        sorted(
+            f"{event_file.chain_id}/{event_file.event_file_id}"
+            for event_file in manifest.event_files
+        )
+    )
 
 
 def open_export_client(timeout: float) -> httpx.Client:
     return httpx.Client(timeout=timeout, follow_redirects=True)
 
 
-def build_studio_export_asset(name: str) -> dg.AssetsDefinition:
+def build_studio_export_asset(group: str) -> dg.AssetsDefinition:
     @dg.multi_observable_source_asset(
-        name=f"observe_{name}_export",
+        name=f"observe_{group}_export",
         specs=[
             dg.AssetSpec(
-                key=build_studio_export_key(name),
+                key=build_studio_export_key(group),
                 group_name="lightlystudio",
                 kinds={"lightlystudio"},
                 description=(
-                    "The event files that the LightlyStudio export publishes for "
-                    f"{name}. The data version is the latest event file."
+                    "The event files that the LightlyStudio export publishes for the "
+                    f"gold group {group}. The data version is the latest event file."
                 ),
             )
         ],
@@ -79,7 +92,7 @@ def build_studio_export_asset(name: str) -> dg.AssetsDefinition:
             return dg.ObserveResult(data_version=dg.DataVersion(NO_EVENT_DATA_VERSION))
         with open_export_client(lake.request_timeout_seconds) as client:
             listing = read_event_listing(
-                client=client, export_url=lake.studio_export_url, dataset=name
+                client=client, export_url=lake.studio_export_url, dataset=group
             )
         latest = listing.event_files[-1] if listing.event_files else None
         return dg.ObserveResult(
@@ -91,31 +104,32 @@ def build_studio_export_asset(name: str) -> dg.AssetsDefinition:
     return _studio_export
 
 
-def build_corrections_asset(name: str) -> dg.AssetsDefinition:
+def build_studio_events_asset(group: str) -> dg.AssetsDefinition:
     @dg.asset(
-        key=build_corrections_key(name),
-        deps=[build_studio_export_key(name)],
-        group_name="bronze",
-        kinds={"bronze", "parquet", "lightlystudio"},
+        key=build_studio_events_key(group),
+        deps=[build_studio_export_key(group)],
+        group_name="studio",
+        kinds={"parquet", "lightlystudio"},
         description=(
-            f"The edits that curators made to {name} in LightlyStudio, as immutable "
-            "event files. No asset reads them until silver/curated does."
+            f"The edits and reviews that curators made in the LightlyStudio dataset "
+            f"of the gold group {group}, as pinned event files. silver/curated folds "
+            "them."
         ),
-        # A box has one row per edit, so the events have no key.
+        # An image or a box has one row per edit, so the events have no key.
         metadata={
             "events_schema": dg.MetadataValue.table_schema(
-                build_column_schema(EVENT_SCHEMA_V1)
+                build_column_schema(EVENT_SCHEMA_V2)
             )
         },
     )
-    def _corrections(
+    def _studio_events(
         context: dg.AssetExecutionContext, lake: CvLakeResource
     ) -> dg.MaterializeResult:
-        manifest = read_corrections_manifest(paths=lake.paths, name=name)
+        manifest = read_studio_events_manifest(paths=lake.paths, group=group)
         if lake.studio_export_url is None:
             context.log.warning(
                 "CV_LAKEHOUSE_STUDIO_EXPORT_URL is unset, so this run fetches no "
-                "correction."
+                "event file."
             )
         else:
             with open_export_client(lake.request_timeout_seconds) as client:
@@ -124,23 +138,21 @@ def build_corrections_asset(name: str) -> dg.AssetsDefinition:
                         "event_files": fetch_new_event_files(
                             client=client,
                             export_url=lake.studio_export_url,
-                            dataset=name,
-                            corrections_dir=lake.paths.corrections_dir(name),
+                            dataset=group,
+                            events_dir=lake.paths.studio_events_dir(group),
                             stored_files=manifest.event_files,
                             log=context.log,
                         )
                     }
                 )
         write_manifest(
-            path=lake.paths.corrections_dir(name) / CORRECTIONS_MANIFEST,
+            path=lake.paths.studio_events_dir(group) / STUDIO_EVENTS_MANIFEST,
             manifest=manifest,
         )
         latest = manifest.event_files[-1] if manifest.event_files else None
         return dg.MaterializeResult(
-            # Silver is stale when a new event file lands, and not on every run.
-            data_version=dg.DataVersion(
-                NO_EVENT_DATA_VERSION if latest is None else latest.event_file_id
-            ),
+            # silver/curated is stale when a new event file lands, and not on every run.
+            data_version=dg.DataVersion(derive_events_data_version(manifest)),
             metadata={
                 "num_event_files": len(manifest.event_files),
                 "latest_event_file": "none" if latest is None else latest.event_file_id,
@@ -150,13 +162,13 @@ def build_corrections_asset(name: str) -> dg.AssetsDefinition:
             },
         )
 
-    return _corrections
+    return _studio_events
 
 
 defs = dg.Definitions(
     assets=[
-        builder(name)
-        for name in SOURCE_BY_NAME
-        for builder in (build_studio_export_asset, build_corrections_asset)
+        builder(group)
+        for group in PixelGroup
+        for builder in (build_studio_export_asset, build_studio_events_asset)
     ]
 )
