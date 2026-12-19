@@ -39,6 +39,14 @@ class GoldGroup(BaseModel):
     last_event: EventMarker | None = None
 
 
+class SilverSet(BaseModel):
+    """One silver set that the API serves for a read-only view."""
+
+    dataset: str
+    build_id: str
+    group: str
+
+
 class GoldSlice(BaseModel):
     """The rows of one gold group, or of one shard of it."""
 
@@ -49,9 +57,41 @@ class GoldSlice(BaseModel):
     num_shards: int | None = None
 
     def to_params(self) -> dict[str, str | int]:
+        # The curators work on the gold of now, not on a frozen release.
         return {
-            key: value for key, value in self.model_dump().items() if value is not None
+            **{
+                key: value
+                for key, value in self.model_dump().items()
+                if value is not None
+            },
+            "release": "draft",
         }
+
+    def locate(self, table: str) -> str:
+        return f"/v1/{table}"
+
+
+class SilverSlice(BaseModel):
+    """The rows of one silver set, or of one shard of it, for a read-only view."""
+
+    model_config = ConfigDict(frozen=True)
+
+    dataset: str
+    shard: int | None = None
+    num_shards: int | None = None
+
+    def to_params(self) -> dict[str, str | int]:
+        return {
+            key: value
+            for key, value in self.model_dump(exclude={"dataset"}).items()
+            if value is not None
+        }
+
+    def locate(self, table: str) -> str:
+        return f"/v1/silver/{self.dataset}/{table}"
+
+
+type ViewSlice = GoldSlice | SilverSlice
 
 
 class GoldMeta(BaseModel):
@@ -59,6 +99,7 @@ class GoldMeta(BaseModel):
 
     groups: list[GoldGroup]
     embedding_model: str | None = None
+    silver_sets: list[SilverSet] = []
 
 
 class GoldClient(Protocol):
@@ -68,13 +109,15 @@ class GoldClient(Protocol):
 
     def read_studio_class_names(self) -> list[str]: ...
 
-    def count_images(self, gold_slice: GoldSlice) -> int: ...
+    def read_silver_class_names(self, dataset: str) -> list[str]: ...
+
+    def count_images(self, view_slice: ViewSlice) -> int: ...
 
     def iter_pages(
         self,
         *,
         table: str,
-        gold_slice: GoldSlice,
+        view_slice: ViewSlice,
         collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]: ...
 
@@ -101,10 +144,15 @@ class HttpGoldClient(GoldClient):
     def read_studio_class_names(self) -> list[str]:
         return [entry["class_name"] for entry in self._get_json("/v1/studio_classes")]
 
-    def count_images(self, gold_slice: GoldSlice) -> int:
+    def read_silver_class_names(self, dataset: str) -> list[str]:
+        return [
+            entry["class_name"]
+            for entry in self._get_json(f"/v1/silver/{dataset}/classes")
+        ]
+
+    def count_images(self, view_slice: ViewSlice) -> int:
         response = self._client.get(
-            url="/v1/images/count",
-            params={**gold_slice.to_params(), "release": "draft"},
+            url=view_slice.locate("images/count"), params=view_slice.to_params()
         )
         response.raise_for_status()
         return response.json()["count"]
@@ -113,21 +161,19 @@ class HttpGoldClient(GoldClient):
         self,
         *,
         table: str,
-        gold_slice: GoldSlice,
+        view_slice: ViewSlice,
         collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]:
-        # The curators work on the gold of now, not on a frozen release.
         params: dict[str, str | int | list[str]] = {
-            **gold_slice.to_params(),
+            **view_slice.to_params(),
             **({"collapse_to": list(collapse_to)} if collapse_to else {}),
-            "release": "draft",
             "limit": self._embedding_rows_per_page
             if table in EMBEDDING_TABLES
             else self._rows_per_page,
         }
         while True:
             response = self._client.get(
-                url=f"/v1/{table}",
+                url=view_slice.locate(table),
                 params=params,
                 headers={"Accept": ARROW_STREAM_MEDIA_TYPE},
             )

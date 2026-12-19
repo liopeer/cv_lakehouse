@@ -38,7 +38,7 @@ _CREATE_STAGING_TABLES = (
     create temp table stage_box (
         box_id uuid, image_id uuid, label text, confidence double precision,
         x integer, y integer, width integer, height integer, origin text,
-        gold_box_id text
+        gold_box_id text, members text[]
     ) on commit drop
     """,
 )
@@ -68,28 +68,58 @@ def stage_names(session: Session, table: str, ids: dict[str, UUID]) -> None:
         )
 
 
-def derive_studio_id(*, group: str, key: str) -> str:
-    """Return the sample id of an image key or a box id of a gold group.
+def name_gold_namespace(group: str) -> str:
+    return f"gold/{group}"
 
-    A digest per group, so a sample of a group dataset never takes the id of a sample
-    of the datasets before the groups.
+
+def name_read_only_namespace(dataset: str) -> str:
+    return f"READONLY/{dataset}"
+
+
+def derive_studio_id(*, namespace: str, key: str) -> str:
+    """Return the sample id of an image key or a box id in a namespace.
+
+    A gold group and a read-only silver set each have a namespace, so a sample of one
+    Studio dataset never takes the id of a sample of another, nor of the datasets
+    before the groups.
     """
-    return str(UUID(hex=md5(f"gold/{group}/{key}".encode()).hexdigest()))
+    return str(UUID(hex=md5(f"{namespace}/{key}".encode()).hexdigest()))
 
 
-def derive_studio_ids(*, group: str, keys: pa.ChunkedArray | pa.Array) -> pa.Array:
+def derive_studio_ids(*, namespace: str, keys: pa.ChunkedArray | pa.Array) -> pa.Array:
     return pa.array(
-        [derive_studio_id(group=group, key=key) for key in keys.to_pylist()],
+        [derive_studio_id(namespace=namespace, key=key) for key in keys.to_pylist()],
         type=pa.string(),
     )
 
 
-def stage_images(*, session: Session, group: str, page: pa.Table) -> None:
+def render_member_arrays(members: pa.ChunkedArray | pa.Array) -> pa.Array:
+    """Render the distinct member box ids of each box as a Postgres array literal.
+
+    A confirmation repeats a box id under the set `curated`, so the ids are distinct.
+    """
+    return pa.array(
+        [
+            "{"
+            + ",".join(
+                '"' + box_id.replace("\\", "\\\\").replace('"', '\\"') + '"'
+                for box_id in sorted({member["box_id"] for member in row or ()})
+            )
+            + "}"
+            for row in members.to_pylist()
+        ],
+        type=pa.string(),
+    )
+
+
+def stage_images(*, session: Session, namespace: str, page: pa.Table) -> None:
     _copy_as_csv(
         session=session,
         table="stage_image",
         columns={
-            "image_id": derive_studio_ids(group=group, keys=page.column("image_key")),
+            "image_id": derive_studio_ids(
+                namespace=namespace, keys=page.column("image_key")
+            ),
             "file_name": page.column("file_name"),
             "width": page.column("width"),
             "height": page.column("height"),
@@ -100,13 +130,17 @@ def stage_images(*, session: Session, group: str, page: pa.Table) -> None:
     )
 
 
-def stage_boxes(*, session: Session, group: str, page: pa.Table) -> None:
+def stage_boxes(*, session: Session, namespace: str, page: pa.Table) -> None:
     _copy_as_csv(
         session=session,
         table="stage_box",
         columns={
-            "box_id": derive_studio_ids(group=group, keys=page.column("box_id")),
-            "image_id": derive_studio_ids(group=group, keys=page.column("image_key")),
+            "box_id": derive_studio_ids(
+                namespace=namespace, keys=page.column("box_id")
+            ),
+            "image_id": derive_studio_ids(
+                namespace=namespace, keys=page.column("image_key")
+            ),
             "label": page.column("class_name"),
             # A merged box has no confidence.
             "confidence": pa.nulls(page.num_rows, type=pa.float64()),
@@ -117,6 +151,7 @@ def stage_boxes(*, session: Session, group: str, page: pa.Table) -> None:
             "height": _round_to_pixels(page.column("h")),
             "origin": page.column("origin"),
             "gold_box_id": page.column("box_id"),
+            "members": render_member_arrays(page.column("members")),
         },
     )
 

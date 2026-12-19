@@ -17,8 +17,15 @@ from cv_lakehouse_studio.gold_client import (
     GoldGroup,
     GoldMeta,
     GoldSlice,
+    SilverSet,
+    SilverSlice,
+    ViewSlice,
 )
-from cv_lakehouse_studio.staging import derive_studio_id
+from cv_lakehouse_studio.staging import (
+    derive_studio_id,
+    name_gold_namespace,
+    name_read_only_namespace,
+)
 from cv_lakehouse_studio.studio_datasets import name_group_dataset
 
 GROUP = "faces"
@@ -34,7 +41,11 @@ def derive_key(name: str) -> str:
 
 
 def derive_sample_id(key: str) -> str:
-    return derive_studio_id(group=GROUP, key=key)
+    return derive_studio_id(namespace=name_gold_namespace(GROUP), key=key)
+
+
+def derive_read_only_sample_id(*, dataset: str, key: str) -> str:
+    return derive_studio_id(namespace=name_read_only_namespace(dataset), key=key)
 
 
 # The keys of gold, and the sample ids that LightlyStudio holds for them.
@@ -78,7 +89,9 @@ def make_box(
     h: float,
     origin: str = "source",
     image_key: str = GOLD_IMAGE_A,
+    member_ids: Sequence[str] | None = None,
 ) -> dict:
+    """A gold box. Its members are itself, unless `member_ids` names them."""
     return {
         "box_id": box_id,
         "image_key": image_key,
@@ -88,7 +101,19 @@ def make_box(
         "w": w,
         "h": h,
         "origin": origin,
+        "members": [
+            {"dataset": "set", "box_id": member, "iou": 1.0}
+            for member in (member_ids if member_ids is not None else [box_id])
+        ],
     }
+
+
+@dataclass
+class FakeSilverSet:
+    """The rows of one silver set, as `/v1/silver/<set>/...` serves them."""
+
+    images: list[dict]
+    boxes: list[dict]
 
 
 @dataclass
@@ -111,6 +136,7 @@ class FakeGoldClient(GoldClient):
     # Images beyond `a.jpg` and `b.jpg`, such as for a test of shards.
     more_images: list[dict] = field(default_factory=list)
     last_event: EventMarker | None = None
+    silver_sets: dict[str, FakeSilverSet] = field(default_factory=dict)
     # The tables of every page that a sync asked for, in order.
     requested_tables: list[str] = field(default_factory=list)
     requested_collapse_to: list[tuple[str, tuple[str, ...]]] = field(
@@ -123,24 +149,50 @@ class FakeGoldClient(GoldClient):
                 GoldGroup(group=GROUP, build_id="build", last_event=self.last_event)
             ],
             embedding_model=self.embedding_model,
+            silver_sets=[
+                SilverSet(dataset=name, build_id="silver", group=GROUP)
+                for name in sorted(self.silver_sets)
+            ],
         )
 
     def read_studio_class_names(self) -> list[str]:
         return self.class_names
 
-    def count_images(self, gold_slice: GoldSlice) -> int:
-        return len(self._select_images(gold_slice))
+    def read_silver_class_names(self, dataset: str) -> list[str]:
+        return sorted({box["class_name"] for box in self.silver_sets[dataset].boxes})
+
+    def count_images(self, view_slice: ViewSlice) -> int:
+        return len(self._select_images(view_slice))
 
     def iter_pages(
         self,
         *,
         table: str,
-        gold_slice: GoldSlice,
+        view_slice: ViewSlice,
         collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]:
+        if isinstance(view_slice, SilverSlice):
+            assert not collapse_to
+            assert table in ("images", "boxes")
+            self.requested_tables.append(f"silver/{view_slice.dataset}/{table}")
+            images = self._select_images(view_slice)
+            image_keys = {image["image_key"] for image in images}
+            rows = (
+                images
+                if table == "images"
+                else [
+                    {**box, "members": []}
+                    for box in self.silver_sets[view_slice.dataset].boxes
+                    if box["image_key"] in image_keys
+                ]
+            )
+            yield pa.Table.from_pylist(
+                rows, schema=_IMAGE_SCHEMA if table == "images" else _BOX_SCHEMA
+            )
+            return
         self.requested_tables.append(table)
         self.requested_collapse_to.append((table, tuple(collapse_to)))
-        images = self._select_images(gold_slice)
+        images = self._select_images(view_slice)
         image_keys = {image["image_key"] for image in images}
         boxes = [box for box in self.boxes if box["image_key"] in image_keys]
         if collapse_to:
@@ -159,9 +211,26 @@ class FakeGoldClient(GoldClient):
             )
             yield _make_embedding_page(key=key, ids=ids)
 
-    def _select_images(self, gold_slice: GoldSlice) -> list[dict]:
+    def _select_images(self, view_slice: ViewSlice) -> list[dict]:
+        images = (
+            self._list_gold_images(view_slice)
+            if isinstance(view_slice, GoldSlice)
+            else self.silver_sets[view_slice.dataset].images
+        )
+        return [
+            image
+            for image in images
+            if view_slice.shard is None
+            or view_slice.num_shards is None
+            or select_shard(
+                image_key=image["image_key"], num_shards=view_slice.num_shards
+            )
+            == view_slice.shard
+        ]
+
+    def _list_gold_images(self, gold_slice: GoldSlice) -> list[dict]:
         assert gold_slice.group == GROUP
-        images = [
+        return [
             {
                 "image_key": GOLD_IMAGE_A,
                 "file_name": "a.jpg",
@@ -179,16 +248,6 @@ class FakeGoldClient(GoldClient):
                 "role": self.image_roles[1],
             },
             *self.more_images,
-        ]
-        return [
-            image
-            for image in images
-            if gold_slice.shard is None
-            or gold_slice.num_shards is None
-            or select_shard(
-                image_key=image["image_key"], num_shards=gold_slice.num_shards
-            )
-            == gold_slice.shard
         ]
 
 
@@ -218,6 +277,18 @@ _BOX_SCHEMA = pa.schema(
         pa.field(name="w", type=pa.float64()),
         pa.field(name="h", type=pa.float64()),
         pa.field(name="origin", type=pa.string()),
+        pa.field(
+            name="members",
+            type=pa.list_(
+                pa.struct(
+                    [
+                        pa.field(name="dataset", type=pa.string()),
+                        pa.field(name="box_id", type=pa.string()),
+                        pa.field(name="iou", type=pa.float64()),
+                    ]
+                )
+            ),
+        ),
     ]
 )
 
