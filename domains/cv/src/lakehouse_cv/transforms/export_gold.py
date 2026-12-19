@@ -28,7 +28,7 @@ from lakehouse_cv.transforms.export_sampling import CandidateImage
 
 _CANDIDATES = """
 create temp table candidates as
-select image_key, role from read_parquet($images)
+select image_key, role, commercial_use from read_parquet($images)
 where (not $commercial_only or commercial_use)
     and (
         not $boxed_only
@@ -106,6 +106,7 @@ class GroupGold:
 
     group: str
     candidates: tuple[CandidateImage, ...]
+    non_commercial_keys: frozenset[str]
     boxes: pa.Table
     box_index: RowIndex
     claims: pa.Table
@@ -176,12 +177,9 @@ def read_group_gold(
         )
         connection.execute(query=_BOXES, parameters={"boxes": tables["boxes"]})
         connection.execute(query=_CLAIMS, parameters={"coverage": tables["coverage"]})
-        candidates = tuple(
-            CandidateImage(image_key=image_key, group=group, role=SplitRole(role))
-            for image_key, role in connection.execute(
-                "select image_key, role from candidates order by image_key"
-            ).fetchall()
-        )
+        candidate_rows = connection.execute(
+            "select image_key, role, commercial_use from candidates order by image_key"
+        ).fetchall()
         boxes, box_index = _read_sorted_rows(
             connection=connection,
             table="candidate_boxes",
@@ -199,7 +197,15 @@ def read_group_gold(
         connection.unregister("targeted_classes")
     return GroupGold(
         group=group,
-        candidates=candidates,
+        candidates=tuple(
+            CandidateImage(image_key=image_key, group=group, role=SplitRole(role))
+            for image_key, role, _ in candidate_rows
+        ),
+        non_commercial_keys=frozenset(
+            image_key
+            for image_key, _, commercial_use in candidate_rows
+            if not commercial_use
+        ),
         boxes=boxes,
         box_index=box_index,
         claims=claims,

@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pytest
 
 from lakehouse_core.lake_files import remove_tree
@@ -20,17 +22,21 @@ from lakehouse_cv.contract.export_specs import ExportSpec
 from lakehouse_cv.contract.manifests import EXPORT_MANIFEST
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths
+from lakehouse_cv.transforms import export_build
 from lakehouse_cv.transforms.export_build import (
     ExportBuild,
     ExportInputs,
     build_export,
 )
+from lakehouse_cv.transforms.export_gold import GroupGold
 from lakehouse_cv.transforms.export_sampling import TooFewImagesError
 from tests.export_lake import (
     COCO,
     OPEN_IMAGES,
     SMALL_PERSON_HEAD,
+    move_box,
     write_export_lake,
+    write_gold_group,
     write_spec,
 )
 
@@ -323,3 +329,79 @@ def test_too_few_eligible_images_fail_and_name_the_count(
 
     with pytest.raises(TooFewImagesError, match="asks 4 images .* and 3 are eligible"):
         _build(store=store, inputs=inputs, spec=spec)
+
+
+def test_the_prefilters_leave_the_export_unchanged(
+    store: LakeStore, inputs: ExportInputs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = SMALL_PERSON_HEAD.model_copy(
+        update={
+            "filters": SMALL_PERSON_HEAD.filters.model_copy(
+                update={"commercial_use": True}
+            )
+        }
+    )
+    filtered = _build(store=store, inputs=inputs, spec=spec)
+    read_filtered = export_build.read_group_gold
+
+    def read_every_image(
+        *,
+        connection: duckdb.DuckDBPyConnection,
+        paths: CvLakePaths,
+        group: str,
+        build_id: str,
+        relevant_classes: Collection[str],
+        targeted_classes: Collection[str],
+        commercial_only: bool,
+        boxed_only: bool,
+    ) -> GroupGold:
+        return read_filtered(
+            connection=connection,
+            paths=paths,
+            group=group,
+            build_id=build_id,
+            relevant_classes=relevant_classes,
+            targeted_classes=targeted_classes,
+            commercial_only=False,
+            boxed_only=False,
+        )
+
+    monkeypatch.setattr(export_build, "read_group_gold", read_every_image)
+    remove_tree(CvLakePaths(store.root).exports_dir("person_head"))
+    unfiltered = _build(store=store, inputs=inputs, spec=spec)
+
+    assert not unfiltered.is_reused
+    assert unfiltered.manifest.fingerprint == filtered.manifest.fingerprint
+    assert unfiltered.manifest.splits == filtered.manifest.splits
+
+
+def test_a_build_reads_the_given_gold_build_and_not_the_current_one(
+    store: LakeStore, inputs: ExportInputs
+) -> None:
+    first = _build(store=store, inputs=inputs)
+    paths = CvLakePaths(store.root)
+    moved = write_gold_group(
+        paths=paths,
+        group="open_images",
+        images=[
+            move_box(image=image, box_id=f"{image.name}-p", x=12.0)
+            for image in OPEN_IMAGES
+        ],
+        build_id="open_images2",
+    )
+    remove_tree(paths.exports_dir("person_head"))
+
+    again = _build(store=store, inputs=inputs)
+    newer = _build(
+        store=store,
+        inputs=ExportInputs(
+            spec_build_id=inputs.spec_build_id,
+            classes_build_id=inputs.classes_build_id,
+            trust_build_id=inputs.trust_build_id,
+            gold_build_ids={**inputs.gold_build_ids, "open_images": moved},
+        ),
+    )
+
+    assert again.manifest.fingerprint == first.manifest.fingerprint
+    assert newer.manifest.fingerprint != first.manifest.fingerprint
+    assert newer.manifest.gold_build_ids["open_images"] == moved
