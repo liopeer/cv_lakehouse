@@ -12,7 +12,7 @@ import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from lakehouse_cv.contract.correction_actions import EVENT_SCHEMA
+from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
 
 EXPORT_URL = "http://studio-sync:8002"
 
@@ -20,7 +20,7 @@ EXPORT_URL = "http://studio-sync:8002"
 def serialize_events(rows: list[dict]) -> bytes:
     sink = pa.BufferOutputStream()
     pq.write_table(
-        table=pa.Table.from_pylist(mapping=rows, schema=EVENT_SCHEMA), where=sink
+        table=pa.Table.from_pylist(mapping=rows, schema=EVENT_SCHEMA_V1), where=sink
     )
     return sink.getvalue().to_pybytes()
 
