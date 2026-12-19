@@ -141,11 +141,13 @@ def _read_train_boxes(lake: CvLakeResource) -> dict[str, dict]:
     return {row["box_id"]: row for row in table.to_pylist()}
 
 
-def _read_check(result: dg.ExecuteInProcessResult) -> dg.AssetCheckEvaluation:
+def _read_check(
+    result: dg.ExecuteInProcessResult, check_name: str = "corrections_are_applied"
+) -> dg.AssetCheckEvaluation:
     (evaluation,) = (
         evaluation
         for evaluation in result.get_asset_check_evaluations()
-        if evaluation.check_name == "corrections_are_applied"
+        if evaluation.check_name == check_name
     )
     return evaluation
 
@@ -248,6 +250,8 @@ def test_an_unknown_label_lands_as_other_and_the_check_names_it(
     check = _read_check(result)
     assert not check.passed
     assert check.metadata["unknown_labels"].value == ["Dog"]
+    # The label of a curator is no category of the source.
+    assert _read_check(result=result, check_name="classes_are_mapped").passed
 
 
 def test_an_event_with_no_image_changes_nothing_and_the_check_names_it(
