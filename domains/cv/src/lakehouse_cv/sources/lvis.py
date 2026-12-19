@@ -87,8 +87,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={"license_plate": "license_plate", "person": "person"},
-    default_class="other",
     notes=(
         "Licence plates, persons, signs and screens on the COCO images. Silver reads "
         "the images in bronze/coco."

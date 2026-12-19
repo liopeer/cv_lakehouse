@@ -22,13 +22,13 @@ from lakehouse_cv.defs import gold as gold_defs
 from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
-from lakehouse_cv.transforms.gold_build import build_gold, read_gold_manifest
+from lakehouse_cv.transforms.gold_build import read_gold_manifest
 from lakehouse_cv.transforms.layer_builds import read_silver_manifest
 from tests.lake_runs import (
     DATASETS,
+    build_fixture_gold,
     materialize_assets,
-    materialize_bronze_links,
-    read_silver_build_ids,
+    materialize_inputs,
     run_assets,
 )
 
@@ -41,7 +41,7 @@ SECOND_BUILD = datetime(2026, 1, 2, tzinfo=UTC)
 def silver_lake(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> CvLakeResource:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )
@@ -49,13 +49,9 @@ def silver_lake(
 
 
 def _build(lake: CvLakeResource, built_at: datetime, code_version: str = "test") -> str:
-    build = build_gold(
-        store=lake.store,
-        paths=lake.paths,
+    build = build_fixture_gold(
+        lake=lake,
         specs=SPECS,
-        silver_build_ids=read_silver_build_ids(
-            lake=lake, names=[spec.name for spec in SPECS]
-        ),
         code_version=code_version,
         built_at=built_at,
     )
@@ -78,6 +74,15 @@ def test_gold_unions_every_silver_dataset(silver_lake: CvLakeResource) -> None:
         assets=[gold_defs.build_gold_asset(), *gold_defs.build_gold_checks()],
     )
     assert all(check.passed for check in result.get_asset_check_evaluations())
+    manifest = read_gold_manifest(silver_lake.paths)
+    assert manifest is not None
+    assert [target.class_name for target in manifest.target_classes] == [
+        "face.n.01",
+        "head.n.01",
+        "license_plate.n.01",
+        "person.n.01",
+        "word.n.01",
+    ]
 
     # An image with no box of a target class drops out.
     assert _query(lake=silver_lake, table="images", select="dataset, count(*)") == [
@@ -133,7 +138,8 @@ def test_gold_drops_every_flagged_box(silver_lake: CvLakeResource) -> None:
     _build(lake=silver_lake, built_at=FIRST_BUILD)
     counts = _query(lake=silver_lake, table="boxes", select="dataset, split, count(*)")
     assert counts == [
-        # Silver holds three. The crowd box and the cat, an `other` box, drop out.
+        # Silver holds three. The crowd box, and the cat with no target above it,
+        # drop out.
         ("coco", "train", 1),
         ("coco", "val", 1),
         ("coco_wholebody", "train", 3),
@@ -143,8 +149,8 @@ def test_gold_drops_every_flagged_box(silver_lake: CvLakeResource) -> None:
         ("lvis", "train", 2),
         ("open_images", "test", 1),
         ("open_images", "train", 1),
-        # Silver holds five boxes here. The crowd box, the depiction and the `other`
-        # box drop out.
+        # Silver holds five boxes here. The crowd box, the depiction and the cat drop
+        # out.
         ("open_images", "validation", 2),
         ("pp4av", "fisheye", 1),
         ("pp4av", "test", 2),
@@ -153,6 +159,22 @@ def test_gold_drops_every_flagged_box(silver_lake: CvLakeResource) -> None:
         ("wider_face", "train", 1),
         ("wider_face", "val", 1),
     ]
+
+
+def test_gold_writes_the_target_of_each_silver_synset(
+    silver_lake: CvLakeResource,
+) -> None:
+    build = build_fixture_gold(
+        lake=silver_lake,
+        specs=SPECS,
+        code_version="faces_are_heads",
+        built_at=FIRST_BUILD,
+        class_targets={"face.n.01": "head.n.01"},
+    )
+    assert _query(lake=silver_lake, table="boxes", select="class_name") == [
+        ("head.n.01",)
+    ]
+    assert build.box_counts == {"head.n.01": {"face.n.01": 7}}
 
 
 def test_gold_names_every_pixel_relative_to_the_lake_root(
@@ -210,7 +232,7 @@ def test_gold_reads_the_silver_build_that_dagster_recorded(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
     """A silver manifest that moved after the run is no input of gold."""
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("pp4av")])
     recorded = read_silver_manifest(paths=lake.paths, name="pp4av").build_id
     manifest_path = lake.paths.silver_dir("pp4av") / "_silver.json"
@@ -248,7 +270,7 @@ def test_gold_records_the_silver_build_of_each_dataset(
 def test_gold_fails_on_a_dataset_with_no_silver(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("pp4av")])
 
     result = run_assets(
@@ -264,7 +286,7 @@ def test_gold_fails_on_a_dataset_with_no_silver(
 def test_gold_joins_the_datasets_of_its_config(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("pp4av")])
     asset = gold_defs.build_gold_asset()
 

@@ -120,8 +120,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={FACE.name: "face"},
-    default_class="other",
     notes="Event photography. Strong on small and occluded faces, weak on road scenes.",
 )
 

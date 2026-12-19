@@ -82,7 +82,6 @@ def write_split(
                         **key,
                         "box_id": box.box_id,
                         "box_index": box.box_index,
-                        "class_id": box.class_id,
                         "class_name": box.class_name,
                         "source_class": box.source_class,
                         "x": box.x,

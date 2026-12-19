@@ -16,6 +16,7 @@ from PIL import Image as PILImage
 from upath import UPath
 
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
+from lakehouse_cv.transforms.class_tables import CONFIG_CSV_DIR, ClassDecisions
 
 WIDER_GT_TRAIN = """0--Parade/a.jpg
 2
@@ -441,7 +442,36 @@ WORDNET_SYNSETS = {
     "00000003": ("face", ("00000001",), "the front of the human head"),
     "00000004": ("head", ("00000001",), "the upper part of the human body"),
     "00000005": ("license_plate", ("00000001",), "a plate with a registration number"),
+    "00000006": ("man", ("00000002",), "an adult male person"),
+    "00000007": ("cat", ("00000001",), "a feline mammal"),
+    "00000008": ("word", ("00000001",), "a unit of language"),
 }
+
+# The class of each category that a fixture boxes. LVIS names its synsets itself.
+FIXTURE_SOURCE_CLASS_MAP = """dataset,source_class,class_name,mapped_by
+coco,cat,cat.n.01,lvis_name
+coco,person,person.n.01,lvis_name
+coco_wholebody,face,face.n.01,manual
+coco_wholebody,person,person.n.01,manual
+hiertext,word,word.n.01,manual
+open_images,/m/01g317,person.n.01,lvis_name
+open_images,/m/01jfm_,license_plate.n.01,manual
+open_images,/m/01yrx,cat.n.01,manual
+open_images,/m/04yx4,man.n.01,manual
+open_images,/m/0dzct,face.n.01,lvis_name
+pp4av,face,face.n.01,manual
+pp4av,license_plate,license_plate.n.01,manual
+textocr,word,word.n.01,manual
+wider_face,face,face.n.01,manual
+"""
+
+FIXTURE_TARGET_CLASSES = (
+    "face.n.01",
+    "head.n.01",
+    "license_plate.n.01",
+    "person.n.01",
+    "word.n.01",
+)
 
 
 def make_wordnet(root: Path) -> UPath:
@@ -473,19 +503,28 @@ def make_wordnet(root: Path) -> UPath:
 def write_class_decisions(csv_dir: Path) -> Path:
     """Write decision CSV files that fit the WordNet and bronze fixtures."""
     csv_dir.mkdir(parents=True)
-    (csv_dir / "source_class_map.csv").write_text(
-        "dataset,source_class,class_name,mapped_by\n"
-        "open_images,/m/01g317,person.n.01,lvis_name\n"
-        "open_images,/m/01jfm_,license_plate.n.01,manual\n"
-        "open_images,/m/0dzct,face.n.01,lvis_name\n"
-    )
+    (csv_dir / "source_class_map.csv").write_text(FIXTURE_SOURCE_CLASS_MAP)
     (csv_dir / "custom_classes.csv").write_text(
         "class_name,display_name,description,parent\n"
         "other.n.01,other,A source category that no class names,entity.n.01\n"
     )
     (csv_dir / "part_of_edges.csv").write_text("child,parent\nface.n.01,head.n.01\n")
-    (csv_dir / "target_classes.csv").write_text("class_name\nface.n.01\n")
+    (csv_dir / "target_classes.csv").write_text(
+        "class_name\n" + "".join(f"{name}\n" for name in FIXTURE_TARGET_CLASSES)
+    )
     return csv_dir
+
+
+def read_class_by_source(dataset: str) -> dict[str, str]:
+    """Return the class of each category of a source, as config/classes maps it."""
+    if dataset == "lvis":
+        return {"license_plate": "license_plate.n.01", "person": "person.n.01"}
+    decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
+    return {
+        row["source_class"]: row["class_name"]
+        for row in decisions.source_class_map
+        if row["dataset"] == dataset
+    }
 
 
 BUILDERS = {
@@ -501,5 +540,9 @@ BUILDERS = {
 
 
 def make_all(root: Path) -> dict[str, UPath]:
-    """Build every dataset under its own directory and return the paths."""
-    return {name: build(root / name) for name, build in BUILDERS.items()}
+    """Build every dataset, WordNet and the class decisions, and return the paths."""
+    return {
+        **{name: build(root / name) for name, build in BUILDERS.items()},
+        "wordnet": make_wordnet(root / "wordnet"),
+        "class_decisions": UPath(write_class_decisions(root / "class_decisions")),
+    }
