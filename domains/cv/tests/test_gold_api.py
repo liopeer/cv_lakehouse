@@ -12,7 +12,6 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-from lakehouse_cv.contract.class_registry import CanonicalClass
 from lakehouse_cv.contract.gold_tables import (
     GOLD_BOX_SCHEMA,
     GOLD_CROP_EMBEDDING_SCHEMA,
@@ -28,13 +27,12 @@ from lakehouse_cv.gold_api.arrow_responses import (
 )
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
 from lakehouse_cv.transforms.embeddings import EMBEDDING_DIMENSION
-from lakehouse_cv.transforms.gold_build import build_gold
 from tests.lake_runs import (
     DATASETS,
+    build_fixture_gold,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
-    read_silver_build_ids,
+    materialize_inputs,
 )
 
 SPECS = [source.spec for source in SOURCE_BY_NAME.values()]
@@ -46,7 +44,7 @@ ARROW = {"Accept": ARROW_STREAM_MEDIA_TYPE}
 def client(
     embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> TestClient:
-    materialize_bronze_links(lake=embedding_lake, sources=bronze_sources)
+    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
     materialize_assets(
         lake=embedding_lake,
         assets=[
@@ -54,13 +52,9 @@ def client(
             *(embeddings_defs.build_embeddings_asset(name) for name in DATASETS),
         ],
     )
-    build_gold(
-        store=embedding_lake.store,
-        paths=embedding_lake.paths,
+    build_fixture_gold(
+        lake=embedding_lake,
         specs=SPECS,
-        silver_build_ids=read_silver_build_ids(
-            lake=embedding_lake, names=[spec.name for spec in SPECS]
-        ),
         code_version="test",
         built_at=FIRST_BUILD,
     )
@@ -99,11 +93,21 @@ def test_a_parameter_of_the_past_is_rejected(client: TestClient) -> None:
     assert response.status_code == 422
 
 
-def test_classes_are_the_class_registry(lake: CvLakeResource) -> None:
+def test_classes_are_the_targets_of_gold(client: TestClient) -> None:
     """A consumer that creates labels needs every class, also one with no box yet."""
-    classes = TestClient(create_app(lake.store)).get("/v1/classes").json()
-    assert classes[0] == {"class_id": 0, "class_name": "face"}
-    assert len(classes) == len(CanonicalClass)
+    classes = client.get("/v1/classes").json()
+    assert classes[1] == {"class_name": "head.n.01", "display_name": "head"}
+    assert [entry["class_name"] for entry in classes] == [
+        "face.n.01",
+        "head.n.01",
+        "license_plate.n.01",
+        "person.n.01",
+        "word.n.01",
+    ]
+
+
+def test_classes_are_empty_before_gold(lake: CvLakeResource) -> None:
+    assert TestClient(create_app(lake.store)).get("/v1/classes").json() == []
 
 
 def test_images_and_boxes_come_unfiltered(client: TestClient) -> None:
@@ -120,9 +124,10 @@ def test_images_and_boxes_come_unfiltered(client: TestClient) -> None:
         ({"role": ["val", "test"]}, 9),
         ({"split": "fisheye"}, 1),
         ({"dataset": "open_images", "role": "val"}, 2),
-        ({"class_name": "license_plate"}, 4),
-        # Gold holds no `other` box.
-        ({"class_name": ["face", "other"]}, 7),
+        ({"class_name": "license_plate.n.01"}, 4),
+        ({"class_name": "person.n.01"}, 5),
+        # Gold holds no `other.n.01` box.
+        ({"class_name": ["face.n.01", "other.n.01"]}, 7),
         ({"commercial_use": "true"}, 9),
         ({"dataset": "no_such_dataset"}, 0),
     ],
@@ -228,13 +233,9 @@ def test_a_box_that_moved_after_its_vector_gets_none(
         ),
         path,
     )
-    build_gold(
-        store=embedding_lake.store,
-        paths=embedding_lake.paths,
+    build_fixture_gold(
+        lake=embedding_lake,
         specs=SPECS,
-        silver_build_ids=read_silver_build_ids(
-            lake=embedding_lake, names=[spec.name for spec in SPECS]
-        ),
         code_version="moved",
         built_at=FIRST_BUILD,
     )
@@ -246,7 +247,7 @@ def test_a_box_that_moved_after_its_vector_gets_none(
 
 
 def test_crop_embeddings_filter_by_class(client: TestClient) -> None:
-    crops = _rows(client=client, path="/v1/crop_embeddings", class_name="face")
+    crops = _rows(client=client, path="/v1/crop_embeddings", class_name="face.n.01")
     assert len(crops) == 7
 
 

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Normalise a source's raw images onto the canonical classes.
+"""Normalise a source's raw images onto the synsets.
 
-`RawImageNormalizer` maps every box onto a `CanonicalClass` and clips it to its
+`RawImageNormalizer` maps every box onto the synset of its category and clips it to its
 image. `silver_writer.write_split` then serialises what it yields.
 """
 
@@ -16,64 +16,92 @@ from collections.abc import Iterable, Iterator, Mapping
 from labelformat.model.bounding_box import BoundingBox
 
 from lakehouse_cv.contract.box_identity import derive_box_id
-from lakehouse_cv.contract.class_registry import CanonicalClass
-from lakehouse_cv.contract.silver_tables import SilverBox, SilverImage
-from lakehouse_cv.sources.base import RawImage
+from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.contract.silver_tables import SilverBox, SilverCoverage, SilverImage
+from lakehouse_cv.sources.base import RawCoverage, RawImage
+
+# Two categories on one synset give one claim: the first status of this order.
+COVERAGE_PRECEDENCE = (
+    CoverageStatus.PARTIAL,
+    CoverageStatus.EXHAUSTIVE,
+    CoverageStatus.ABSENT,
+)
 
 MIN_BOX_SIDE_PIXELS = 1e-6
 
 
 class RawImageNormalizer:
-    """Map a source's raw images onto the canonical classes.
+    """Map a source's raw images onto the synsets.
 
-    It remaps the category names, clips every box to its image, and drops a box that
-    clipping leaves no area. A category the map omits is not a drop: it falls to
-    `default_class`, and `source_class` still carries what the source called it. The
-    file names and the image dimensions pass through.
+    It maps the category names, clips every box to its image, and drops a box that
+    clipping leaves no area. `class_by_source` maps a lower case category onto its
+    synset. A category the map omits is not a drop: it falls to `other.n.01`, and
+    `source_class` still carries what the source called it. The file names and the
+    image dimensions pass through.
 
     A flagged box is not a dropped box. Silver keeps whatever a source publishes, with
     the flag alongside it, in the `attr_*` columns, and leaves the judgement to whoever
     reads the layer.
 
-    `dropped_box_reasons` fills while `normalize_to_silver_images` runs. Read it
-    after the write.
+    A claim of the publisher maps onto the synset of its category. A claim on a
+    category that the map omits drops, as `other.n.01` claims nothing.
+
+    `dropped_box_reasons`, `unmapped_source_classes` and `unmapped_coverage_classes`
+    fill while `normalize_to_silver_images` runs. Read them after the write.
     """
 
     def __init__(
-        self,
-        *,
-        dataset: str,
-        split: str,
-        category_map: Mapping[str, str],
-        default_class: str,
+        self, *, dataset: str, split: str, class_by_source: Mapping[str, str]
     ) -> None:
         self._dataset = dataset
         self._split = split
-        self._category_map = {
-            name.lower(): CanonicalClass.from_class_name(target)
-            for name, target in category_map.items()
-        }
-        self._default_class = CanonicalClass.from_class_name(default_class)
+        self._class_by_source = class_by_source
         self.dropped_box_reasons = Counter[str]()
+        self.unmapped_source_classes = Counter[str]()
+        self.unmapped_coverage_classes = Counter[str]()
 
     def normalize_to_silver_images(
         self, images: Iterable[RawImage]
     ) -> Iterator[SilverImage]:
         self.dropped_box_reasons.clear()
+        self.unmapped_source_classes.clear()
+        self.unmapped_coverage_classes.clear()
         for image in images:
             yield SilverImage(
                 file_name=image.file_name,
                 width=image.width,
                 height=image.height,
                 boxes=tuple(self._iter_silver_boxes(image)),
+                coverage=self._map_coverage(image.coverage),
             )
+
+    def _map_coverage(
+        self, claims: Iterable[RawCoverage]
+    ) -> tuple[SilverCoverage, ...]:
+        status_by_class: dict[str, CoverageStatus] = {}
+        for claim in claims:
+            class_name = self._class_by_source.get(claim.source_class.lower())
+            if class_name is None:
+                self.unmapped_coverage_classes[claim.source_class] += 1
+                continue
+            current = status_by_class.get(class_name)
+            if current is None or COVERAGE_PRECEDENCE.index(
+                claim.status
+            ) < COVERAGE_PRECEDENCE.index(current):
+                status_by_class[class_name] = claim.status
+        return tuple(
+            SilverCoverage(class_name=class_name, status=status.value)
+            for class_name, status in sorted(status_by_class.items())
+        )
 
     def _iter_silver_boxes(self, image: RawImage) -> Iterator[SilverBox]:
         box_index = 0
         for source_box_index, raw in enumerate(image.boxes):
-            canonical_class = self._category_map.get(
-                raw.source_class.lower(), self._default_class
-            )
+            class_name = self._class_by_source.get(raw.source_class.lower())
+            if class_name is None:
+                self.unmapped_source_classes[raw.source_class] += 1
+                class_name = FALLBACK_CLASS_NAME
             box = clip_to_image(
                 box=BoundingBox(
                     xmin=raw.xmin, ymin=raw.ymin, xmax=raw.xmax, ymax=raw.ymax
@@ -92,8 +120,7 @@ class RawImageNormalizer:
                     source_box_index=source_box_index,
                 ),
                 box_index=box_index,
-                class_id=canonical_class.value,
-                class_name=canonical_class.class_name,
+                class_name=class_name,
                 source_class=raw.source_class,
                 x=box.xmin,
                 y=box.ymin,

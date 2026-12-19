@@ -46,6 +46,10 @@ lint-fix: sync  ## Fix lint problems.
 typecheck: sync  ## Check the types.
 	$(UV_RUN) pyrefly check
 
+# The example settings of dev/settings, unless the environment names others. Production
+# mounts the settings of the deployment repository. See ADR 0025.
+dev test defs: export CV_LAKEHOUSE_SETTINGS_DIR ?= $(CURDIR)/dev/settings
+
 # One run per test directory. `domains/cv/tests` and `studio/tests` are both the package
 # `tests`, so one run cannot import them both. studio has its own target, as it needs
 # Docker.

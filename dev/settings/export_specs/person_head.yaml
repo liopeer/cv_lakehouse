@@ -1,0 +1,27 @@
+##
+## SPDX-License-Identifier: MIT
+## Copyright (c) 2025–2026 Lionel Peer
+##
+
+name: person_head
+seed: 7
+classes:
+  person: [person.n.01]
+  head: [head.n.01]
+filters:
+  commercial_use: false
+  min_box_side_px: 4
+splits:
+  test:
+    coverage: strict
+    sources:
+      - {group: open_images, images: 2000, roles: [test]}
+  val:
+    coverage: strict
+    sources:
+      - {group: open_images, images: 2000, roles: [val]}
+  train:
+    coverage: lenient
+    sources:
+      - {group: open_images, images: 40000, select: with_classes}
+      - {group: coco, images: 20000, select: with_classes}

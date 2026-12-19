@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""The streaming writer that fills the silver images and boxes files of one split."""
+"""The streaming writer that fills the silver images, boxes and coverage files of one
+split."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 import pyarrow as pa
 from upath import UPath
@@ -14,10 +16,12 @@ from upath import UPath
 from lakehouse_core.parquet_files import open_parquet_writer
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
+    COVERAGE_SCHEMA,
     IMAGE_SCHEMA,
     ROWS_PER_ROW_GROUP,
     SilverImage,
     boxes_file,
+    coverage_file,
     images_file,
 )
 
@@ -54,16 +58,23 @@ class _BatchWriter:
         self._writer.close()
 
 
+@dataclass(frozen=True)
+class SplitCounts:
+    num_images: int
+    num_boxes: int
+    num_claims: int
+
+
 def write_split(
     *,
     build_dir: UPath,
     dataset: str,
     split: str,
     images: Iterable[SilverImage],
-) -> tuple[int, int]:
-    """Write one split's two Parquet files. Return the image and the box count.
+) -> SplitCounts:
+    """Write one split's three Parquet files.
 
-    An empty split still writes both files, so a reader never has to tell a missing
+    An empty split still writes every file, so a reader never has to tell a missing
     split from an empty one.
     """
     image_writer = _BatchWriter(
@@ -71,6 +82,9 @@ def write_split(
     )
     box_writer = _BatchWriter(
         path=boxes_file(build_dir=build_dir, split=split), schema=BOX_SCHEMA
+    )
+    coverage_writer = _BatchWriter(
+        path=coverage_file(build_dir=build_dir, split=split), schema=COVERAGE_SCHEMA
     )
     try:
         for image in images:
@@ -82,7 +96,6 @@ def write_split(
                         **key,
                         "box_id": box.box_id,
                         "box_index": box.box_index,
-                        "class_id": box.class_id,
                         "class_name": box.class_name,
                         "source_class": box.source_class,
                         "x": box.x,
@@ -96,7 +109,16 @@ def write_split(
                         "is_geometry_corrected": box.is_geometry_corrected,
                     }
                 )
+            for claim in image.coverage:
+                coverage_writer.add(
+                    {**key, "class_name": claim.class_name, "status": claim.status}
+                )
     finally:
         image_writer.close()
         box_writer.close()
-    return image_writer.count, box_writer.count
+        coverage_writer.close()
+    return SplitCounts(
+        num_images=image_writer.count,
+        num_boxes=box_writer.count,
+        num_claims=coverage_writer.count,
+    )
