@@ -55,8 +55,10 @@ def label_image(
         demoted = {box.target for box in kept if not box.commercial_use}
         kept = [box for box in kept if box.commercial_use]
     dropped_licence = len(boxes) - len(kept)
+    small = [box for box in kept if min(box.w, box.h) < filters.min_box_side_px]
     sized = [box for box in kept if min(box.w, box.h) >= filters.min_box_side_px]
-    dropped_small = len(kept) - len(sized)
+    dropped_small = len(small)
+    demoted |= {box.target for box in small}
     if policy == CoveragePolicy.STRICT:
         final = [box for box in sized if not box.contested]
     else:
