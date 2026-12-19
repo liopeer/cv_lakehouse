@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0011: The gold API serves stable shards of the images
 
-- Status: accepted
+- Status: accepted. The shard rule on `image_id` is superseded by 0026.
 - Date: 2026-10-07
 
 ## Context
