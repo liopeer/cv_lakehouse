@@ -21,6 +21,7 @@ class CvLakeResource(LakeResource):
     studio_export_url: str | None = None
     settings_dir: str | None = None
     export_specs_dir: str | None = None
+    media_read_workers: int = 32
 
     @classmethod
     def from_env(cls) -> Self:
@@ -43,6 +44,7 @@ class CvLakeResource(LakeResource):
             studio_export_url=settings.studio_export_url,
             settings_dir=settings.settings_dir,
             export_specs_dir=settings.export_specs_dir,
+            media_read_workers=settings.media_read_workers,
         )
 
     @property

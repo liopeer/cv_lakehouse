@@ -39,10 +39,10 @@ from lakehouse_cv.contract.manifests import (
     GoldSplit,
     ReleaseManifest,
 )
+from lakehouse_cv.contract.media_tables import CROP_SQL
 from lakehouse_cv.gold_api.row_filters import BoxFilter, ImageFilter, ImageSelection
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.transforms.embedding_files import (
-    CROP_SQL,
     CROP_VECTORS,
     IMAGE_VECTORS,
     VectorTable,

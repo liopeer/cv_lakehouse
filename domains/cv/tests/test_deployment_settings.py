@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from lakehouse_cv.contract.deployment_settings import (
     StudioClassSettings,
     TrustSettings,
-    canonical_sha256,
+    hash_canonical_content,
 )
 from lakehouse_cv.transforms.settings_builds import read_settings_file
 
@@ -64,9 +64,9 @@ def test_an_unknown_trust_key_fails() -> None:
 
 
 def test_the_canonical_content_holds_the_defaults() -> None:
-    assert canonical_sha256(TrustSettings()) == canonical_sha256(
+    assert hash_canonical_content(TrustSettings()) == hash_canonical_content(
         TrustSettings.model_validate({"match_iou": 0.7, "uplift_iou": 0.85})
     )
-    assert canonical_sha256(TrustSettings()) != canonical_sha256(
+    assert hash_canonical_content(TrustSettings()) != hash_canonical_content(
         TrustSettings.model_validate({"match_iou": 0.71})
     )
