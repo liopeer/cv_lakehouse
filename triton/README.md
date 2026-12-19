@@ -127,6 +127,9 @@ the ONNX. The MobileCLIP export wrappers inherit `TensorRTMixin`. The commands
   `CROP_WIDTH`, `CROP_HEIGHT`, each an `INT64` tensor of shape `[N]`. `-1` means the
   full image.
 - Output: `EMBEDDING`, float32 `[N, 512]`, L2 normalised
+- Model config parameter `preprocessing`: the name of the decode and resize code, such
+  as `pillow-torchvision-1` for ROCm and `dali-1` for CUDA. The client reads it, and
+  keys each vector by it. Bump it when a change to the preprocessing changes a vector.
 
 One request carries many items. The entry model fans them out as concurrent sub-requests,
 so the dynamic batchers on the encoder and preprocessing models coalesce them into one
