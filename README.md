@@ -558,7 +558,7 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 
 | Endpoint | Rows |
 | --- | --- |
-| `/v1/meta` | the manifest of every gold group, and the model of the vectors |
+| `/v1/meta` | the manifest of every gold group, the model of the vectors, and the silver sets |
 | `/v1/releases`, `/v1/releases/{n}` | the eval releases, each with its files |
 | `/v1/classes` | the classes of the boxes, with `class_name` and `display_name`. Takes `group` |
 | `/v1/studio_classes` | the classes of `config/studio`, else the target classes |
@@ -603,6 +603,22 @@ a page has no `next_after`.
 
 The answer is JSON. With `Accept: application/vnd.apache.arrow.stream` it is an Arrow
 IPC stream in the gold schema, and the cursor is in the `X-Next-After` header.
+
+`/v1/silver/<set>/...` serves the current build of one silver set, for the read-only
+views of LightlyStudio. See
+[ADR 0035](docs/adr/0035-lightlystudio-shows-silver-read-only.md).
+
+| Endpoint | Rows |
+| --- | --- |
+| `/v1/silver` | each set with a silver build and a build of its image files |
+| `/v1/silver/<set>/images` | one per image, by `image_key`, with its split, role and `image_path` |
+| `/v1/silver/<set>/images/count` | none: `{"count": n}` |
+| `/v1/silver/<set>/boxes` | one per silver box, with `members` empty |
+| `/v1/silver/<set>/classes` | the classes of the boxes of the set |
+
+They take `limit`, `after`, `shard` and `num_shards`. The first request of a build joins
+silver with `media/image_files` into a local directory of the API. One set can hold the
+same bytes twice, and the view keeps the copy of the strictest role, as gold does.
 
 The API authenticates nothing. Keep it on a private network.
 

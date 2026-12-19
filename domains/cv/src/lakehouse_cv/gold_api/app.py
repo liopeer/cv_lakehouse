@@ -10,8 +10,13 @@ authenticates, so keep it on a private network.
 
 Every request reads `gold/<group>/_gold.json` again, so a gold build shows up with no
 restart.
+
+`/v1/silver/<set>/...` serves the current build of one silver set, for the read-only
+views of LightlyStudio (ADR 0028 rule 32).
 """
 
+import tempfile
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException, Query, Response
@@ -45,6 +50,17 @@ from lakehouse_cv.gold_api.row_filters import (
     BoxFilter,
     ImageFilter,
     ImageSelection,
+    ShardSelection,
+    SilverFilter,
+)
+from lakehouse_cv.gold_api.silver_queries import (
+    ServedSilverSet,
+    SilverViewCache,
+    SilverViewFiles,
+    count_silver_images,
+    list_served_silver_sets,
+    list_silver_classes,
+    read_silver_page,
 )
 from lakehouse_cv.settings import CvLakePaths, CvSettings
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
@@ -52,6 +68,7 @@ from lakehouse_cv.transforms.gold_release import (
     list_release_numbers,
     read_release_manifest,
 )
+from lakehouse_cv.transforms.layer_builds import read_silver_manifest
 from lakehouse_cv.transforms.settings_builds import read_settings_build
 
 VECTOR_TABLES = (GoldTable.EMBEDDINGS, GoldTable.CROP_EMBEDDINGS)
@@ -64,6 +81,8 @@ class ServedGold(BaseModel):
     # The model and the version of the image vectors, or None when none are served.
     embedding_model: str | None
     embedding_version: str | None
+    # The silver sets of the read-only views.
+    silver_sets: list[ServedSilverSet] = []
 
 
 def create_app_from_env() -> FastAPI:
@@ -78,9 +97,14 @@ def create_app_from_env() -> FastAPI:
     )
 
 
-def create_app(store: LakeStore) -> FastAPI:
+def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAPI:
+    """Serve gold. `silver_cache_dir` keeps the silver views, else a temp directory."""
     app = FastAPI(title="cv_lakehouse gold")
     paths = CvLakePaths(store.root)
+    silver_views = SilverViewCache(
+        store=store,
+        cache_dir=silver_cache_dir or Path(tempfile.mkdtemp(prefix="silver_views_")),
+    )
     # A build of config/classes never changes, so its tree is read once.
     trees: dict[str, ClassTree] = {}
     display_names: dict[str, dict[str, str]] = {}
@@ -179,6 +203,32 @@ def create_app(store: LakeStore) -> FastAPI:
             rows=page.rows, next_after=page.next_after, accept=accept
         )
 
+    def locate_silver_view(dataset: str) -> tuple[ServedSilverSet, SilverViewFiles]:
+        served = {item.dataset: item for item in list_served_silver_sets(paths)}
+        if dataset not in served:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No silver {dataset} with a build of its image files.",
+            )
+        return served[dataset], silver_views.locate(served[dataset])
+
+    def respond_with_silver_rows(
+        *, dataset: str, table: str, row_filter: SilverFilter, accept: str | None
+    ) -> Response:
+        _, files = locate_silver_view(dataset)
+        page = read_silver_page(
+            store=store,
+            files=files,
+            table=table,
+            limit=row_filter.limit,
+            after=row_filter.after,
+            shard=row_filter.shard,
+            num_shards=row_filter.num_shards,
+        )
+        return build_rows_response(
+            rows=page.rows, next_after=page.next_after, accept=accept
+        )
+
     @app.get("/healthz")
     def check_health() -> dict[str, str]:
         return {"status": "ok"}
@@ -195,6 +245,7 @@ def create_app(store: LakeStore) -> FastAPI:
             embedding_version=(
                 None if vectors is None else vectors.manifest.embedding_version
             ),
+            silver_sets=list_served_silver_sets(paths),
         )
 
     @app.get("/v1/releases")
@@ -286,6 +337,54 @@ def create_app(store: LakeStore) -> FastAPI:
     ) -> Response:
         return respond_with_rows(
             table=GoldTable.CROP_EMBEDDINGS, row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/silver")
+    def list_silver_sets() -> list[ServedSilverSet]:
+        return list_served_silver_sets(paths)
+
+    @app.get("/v1/silver/{dataset}/images")
+    def list_silver_images(
+        dataset: str,
+        row_filter: Annotated[SilverFilter, Query()],
+        accept: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        return respond_with_silver_rows(
+            dataset=dataset, table="images", row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/silver/{dataset}/images/count")
+    def count_silver_view_images(
+        dataset: str, selection: Annotated[ShardSelection, Query()]
+    ) -> dict[str, int]:
+        _, files = locate_silver_view(dataset)
+        count = count_silver_images(
+            store=store,
+            files=files,
+            shard=selection.shard,
+            num_shards=selection.num_shards,
+        )
+        return {"count": count}
+
+    @app.get("/v1/silver/{dataset}/boxes")
+    def list_silver_boxes(
+        dataset: str,
+        row_filter: Annotated[SilverFilter, Query()],
+        accept: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        return respond_with_silver_rows(
+            dataset=dataset, table="boxes", row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/silver/{dataset}/classes")
+    def list_silver_view_classes(dataset: str) -> list[GoldClass]:
+        _, files = locate_silver_view(dataset)
+        silver = read_silver_manifest(paths=paths, name=dataset)
+        return describe_classes(
+            names=list_silver_classes(store=store, files=files),
+            build_ids=(
+                set() if silver.classes_build_id is None else {silver.classes_build_id}
+            ),
         )
 
     return app
