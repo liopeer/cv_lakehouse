@@ -30,7 +30,7 @@ from lakehouse_cv.defs import silver_embeddings as embeddings_defs
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.gold_api.app import create_app
 from tests.fakes import FakeEmbedder
-from tests.lake_runs import DATASETS, materialize_assets, materialize_bronze_links
+from tests.lake_runs import DATASETS, materialize_assets, materialize_inputs
 
 BUCKET = "lake"
 
@@ -91,30 +91,16 @@ def test_silver_and_gold_build_on_a_remote_lake(
     remote_lake: CvLakeResource,
     bronze_sources: dict[str, UPath],
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    # One Dagster instance records both lakes, so each lake builds before the next.
+    materialize_inputs(lake=lake, sources=bronze_sources)
+    _build_silver_and_gold(lake)
     remote_sources = {
         name: remote_lake.store.root.parent / "external" / name for name in DATASETS
     }
     for name, copy_dir in remote_sources.items():
         _upload_tree(source=Path(str(bronze_sources[name])), target=copy_dir)
-    materialize_bronze_links(lake=remote_lake, sources=remote_sources)
-
-    for run_lake in (lake, remote_lake):
-        materialize_assets(
-            lake=run_lake,
-            assets=[
-                *(silver_defs.build_silver_asset(name) for name in DATASETS),
-                *(
-                    check
-                    for name in DATASETS
-                    for check in silver_defs.build_silver_checks(name)
-                ),
-            ],
-        )
-        materialize_assets(
-            lake=run_lake,
-            assets=[gold_defs.build_gold_asset(), *gold_defs.build_gold_checks()],
-        )
+    materialize_inputs(lake=remote_lake, sources={**bronze_sources, **remote_sources})
+    _build_silver_and_gold(remote_lake)
 
     for name in DATASETS:
         bronze = CvBronzeManifest.model_validate_json(
@@ -129,6 +115,24 @@ def test_silver_and_gold_build_on_a_remote_lake(
     local_boxes = _read_boxes(lake)
     assert local_boxes
     assert _read_boxes(remote_lake) == local_boxes
+
+
+def _build_silver_and_gold(lake: CvLakeResource) -> None:
+    materialize_assets(
+        lake=lake,
+        assets=[
+            *(silver_defs.build_silver_asset(name) for name in DATASETS),
+            *(
+                check
+                for name in DATASETS
+                for check in silver_defs.build_silver_checks(name)
+            ),
+        ],
+    )
+    materialize_assets(
+        lake=lake,
+        assets=[gold_defs.build_gold_asset(), *gold_defs.build_gold_checks()],
+    )
 
 
 def _read_boxes(lake: CvLakeResource) -> list[dict]:
@@ -187,7 +191,7 @@ def test_silver_sends_triton_presigned_urls_on_s3(
     copies = {name: lake.store.root.parent / "external" / name for name in DATASETS}
     for name, copy_dir in copies.items():
         _upload_tree(source=Path(str(bronze_sources[name])), target=copy_dir)
-    materialize_bronze_links(lake=lake, sources=copies)
+    materialize_inputs(lake=lake, sources={**bronze_sources, **copies})
 
     materialize_assets(
         lake=lake,

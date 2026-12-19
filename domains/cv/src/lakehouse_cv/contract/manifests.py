@@ -106,6 +106,11 @@ class CoverageRulesManifest(BuildManifest):
     classes_build_id: str
 
 
+class GoldClass(BaseModel):
+    class_name: str
+    display_name: str
+
+
 class SilverManifest(BuildManifest):
     """One normalized dataset.
 
@@ -124,6 +129,8 @@ class SilverManifest(BuildManifest):
     splits: list[str]
     # The last curator edit that this silver folded, or None for the bare source.
     last_event: EventMarker | None = None
+    # The build of config/classes that this silver read. None before silver read it.
+    classes_build_id: str | None = None
 
 
 class EmbeddingsManifest(BuildManifest):
@@ -183,6 +190,10 @@ class GoldManifest(BuildManifest):
     built_at: datetime
     code_version: str
     datasets: list[GoldDataset]
+    # The build of config/classes, and the target classes that gold holds. Empty for a
+    # build before gold read the classes.
+    classes_build_id: str | None = None
+    target_classes: list[GoldClass] = Field(default_factory=list)
 
 
 class ReleaseFile(BaseModel):

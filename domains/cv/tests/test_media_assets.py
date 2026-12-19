@@ -33,7 +33,12 @@ from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.silver import build_silver_asset
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES
 from lakehouse_cv.transforms.embeddings import EMBEDDING_DIMENSION, Crop, Embedder
-from tests.lake_runs import DATASETS, materialize_assets, materialize_bronze_links
+from tests.lake_runs import (
+    DATASETS,
+    materialize_assets,
+    materialize_bronze_links,
+    materialize_inputs,
+)
 
 
 def read_media_build_dir(lake: CvLakeResource, name: str) -> UPath:
@@ -134,7 +139,7 @@ def test_the_media_vectors_cover_every_image_and_every_crop(
         request_timeout_seconds=5.0,
         triton_url="fake:0",
     )
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake,
         assets=[

@@ -79,7 +79,7 @@ BOX_SCHEMA = pa.schema(
         pa.field(name="file_name", type=pa.string(), nullable=False),
         pa.field(name="box_id", type=pa.string(), nullable=False),
         pa.field(name="box_index", type=pa.int32(), nullable=False),
-        pa.field(name="class_id", type=pa.int32(), nullable=False),
+        # A synset of `config/classes`, such as `person.n.01`.
         pa.field(name="class_name", type=pa.string(), nullable=False),
         pa.field(name="source_class", type=pa.string()),
         pa.field(name="x", type=pa.float64(), nullable=False),
@@ -154,7 +154,7 @@ SILVER_TABLES: tuple[TableSpec, ...] = (
         layer=Layer.SILVER,
         schema=BOX_SCHEMA,
         key=("box_id",),
-        description="One row per box on a canonical class, flagged boxes included.",
+        description="One row per box on a synset, flagged boxes included.",
     ),
     TableSpec(
         name="embeddings",
@@ -201,7 +201,7 @@ class BoxOrigin:
 
 @dataclass(frozen=True)
 class SilverBox:
-    """One box on a canonical class, in pixel XYWH, clipped to its image.
+    """One box on a synset, in pixel XYWH, clipped to its image.
 
     `box_id` names the box across layers and tools. `box_index` only numbers the boxes
     of one image, and shifts when a box drops.
@@ -209,7 +209,6 @@ class SilverBox:
 
     box_id: str
     box_index: int
-    class_id: int
     class_name: str
     source_class: str
     x: float
