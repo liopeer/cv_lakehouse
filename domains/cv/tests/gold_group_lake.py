@@ -41,8 +41,8 @@ from lakehouse_cv.contract.manifests import (
     CLASS_EMBEDDINGS_MANIFEST,
     CLASSES_MANIFEST,
     COVERAGE_RULES_MANIFEST,
-    MEDIA_MANIFEST,
     CURATED_MANIFEST,
+    MEDIA_MANIFEST,
     SILVER_MANIFEST,
     ClassEmbeddingsManifest,
     ClassesManifest,
@@ -65,8 +65,8 @@ from lakehouse_cv.contract.media_tables import (
 )
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
-    CURATED_DATASET,
     COVERAGE_SCHEMA,
+    CURATED_DATASET,
     IMAGE_SCHEMA,
     boxes_file,
     coverage_file,
@@ -74,17 +74,17 @@ from lakehouse_cv.contract.silver_tables import (
 )
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET, SPEC_BY_NAME
-from lakehouse_cv.transforms.embeddings import EMBEDDING_MODEL
-from lakehouse_cv.transforms.gold_merge_build import (
-    GoldGroupBuild,
-    GoldGroupInputs,
-    build_gold_group,
-)
 from lakehouse_cv.transforms.curated_set import (
     CuratedBox,
     CuratedSet,
     Supersession,
     write_curated_set,
+)
+from lakehouse_cv.transforms.embeddings import EMBEDDING_MODEL
+from lakehouse_cv.transforms.gold_merge_build import (
+    GoldGroupBuild,
+    GoldGroupInputs,
+    build_gold_group,
 )
 from lakehouse_cv.transforms.layer_builds import publish_build
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings

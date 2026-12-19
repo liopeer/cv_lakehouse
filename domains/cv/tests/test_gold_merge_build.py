@@ -38,9 +38,9 @@ from tests.gold_group_lake import (
     GroupImage,
     SilverCopy,
     derive_fixture_key,
-    write_curated,
     write_class_embeddings,
     write_crop_embeddings,
+    write_curated,
     write_group_lake,
 )
 from tests.gold_merge_fixture import GOLD_MERGE_IMAGES, make_box
