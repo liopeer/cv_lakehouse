@@ -148,26 +148,30 @@ def test_a_box_without_licence_makes_its_target_partial(
         assert (labels.boxes, labels.dropped_licence) == ((), 1)
 
 
-def test_a_small_box_leaves_and_its_target_keeps_its_status() -> None:
+@pytest.mark.parametrize(
+    ("policy", "only_small", "with_large"),
+    [
+        (STRICT, LEFT_OUT, LEFT_OUT),
+        (MASK, NEITHER, NOT_EXHAUSTIVE),
+        (LENIENT, NOT_EXHAUSTIVE, NEITHER),
+    ],
+)
+def test_a_small_box_leaves_and_makes_its_target_partial(
+    policy: CoveragePolicy, only_small: str, with_large: str
+) -> None:
     small = make_export_box(side=3.0)
     large = replace(make_export_box(box_id="b2"), w=4.0, h=50.0)
-    labels = label_image(
-        policy=MASK,
-        filters=ExportFilters(min_box_side_px=4),
-        targets=["person"],
-        statuses={"person": EXHAUSTIVE},
-        boxes=[small, large],
-        image_commercial_use=True,
-    )
-    assert labels is not None
-    assert (labels.boxes, labels.dropped_small) == ((large,), 1)
-
-    only_small = label_image(
-        policy=MASK,
-        filters=ExportFilters(min_box_side_px=4),
-        targets=["person"],
-        statuses={"person": EXHAUSTIVE},
-        boxes=[small],
-        image_commercial_use=True,
-    )
-    assert _describe(only_small) == NEG
+    results = {}
+    for name, boxes in (("only small", [small]), ("with large", [small, large])):
+        labels = label_image(
+            policy=policy,
+            filters=ExportFilters(min_box_side_px=4),
+            targets=["person"],
+            statuses={"person": EXHAUSTIVE},
+            boxes=boxes,
+            image_commercial_use=True,
+        )
+        results[name] = _describe(labels)
+        if labels is not None:
+            assert (labels.boxes, labels.dropped_small) == (tuple(boxes[1:]), 1)
+    assert results == {"only small": only_small, "with large": with_large}
