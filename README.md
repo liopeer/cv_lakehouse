@@ -14,6 +14,17 @@ decisions behind the layout.
 The first pipeline covers PII redaction: detecting human faces and vehicle licence
 plates, so that they can be blurred.
 
+## The plan
+
+The plan for the next milestones is an interactive page:
+[Lakehouse Merge Roadmap](https://claude.ai/artifact/GWDRokvQsdT6TBSFxBXHwV). It covers
+the synsets in silver, the merge in gold, coverage, export specs and the LightlyStudio
+loop. The page is private. Ask the owner for access.
+
+ADRs 0021 to 0023 are accepted, and the code follows them one milestone at a time. Until
+then, the sections below describe the code as it is. A note marks each section that the
+plan changes.
+
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Then run:
@@ -54,16 +65,31 @@ engines on the first start. See [triton/README.md](triton/README.md).
 
 | Layer | What it is | How it materializes |
 | --- | --- | --- |
-| bronze | the raw dataset, complete, as published | download it, or link a complete copy |
+| bronze | the raw dataset, complete, as published, pinned | download it, or link a complete copy |
 | silver | one dataset, normalised | two Parquet files per split, on the class registry, and two of vectors |
 | gold | every dataset in one table set | two Parquet files per dataset and split, with a role |
 
-Bronze holds every file that a dataset publishes, byte for byte, in the layout of a
-manual download. See [Bronze](#bronze) below. Silver keeps
+Bronze pins every file that a dataset publishes, in the layout of a manual download. It
+downloads the files or links a complete copy, and verifies each file against its size
+and checksum. See [Bronze](#bronze) below. Silver keeps
 every class the registry knows. A consumer picks the classes it wants, so a new class
 costs a silver rebuild, not a download. A silver rebuild reads no network.
 
 Gold is the union of every silver dataset on disk. See [Gold](#gold) below.
+
+The plan changes this model. [ADR 0021](docs/adr/0021-the-layers-hold-annotations.md)
+gives each layer one job:
+
+| Layer | Job |
+| --- | --- |
+| bronze | Pin the raw annotations of a publisher. |
+| silver | Normalise one annotation set. Never read another set. |
+| gold | Merge every annotation set on the same pixels. |
+| exports | Sample gold for an export spec, with its target classes. |
+
+The groups `config` and `media` sit beside the layers. `config` holds the classes, the
+coverage rules, the trust and the export specs. `media` holds the image hashes and the
+vectors. Today the class tables are the layer `reference`, and the vectors are in silver.
 
 ### Why silver is Parquet
 
@@ -117,6 +143,9 @@ a confidence and a box, and its public `Annotation` exposes no metadata. They ar
 for a query and for training.
 
 ### Corrections in silver
+
+The plan replaces this fold. A later record makes the edits their own annotation set,
+`silver/curated`, which feeds the merge in gold.
 
 Silver folds every [event file](#corrections) of its dataset over the normalised source.
 Bronze stays as published. Silver keeps the latest event of each box, in the order of
@@ -202,6 +231,10 @@ vector again, and changes none. The run log reports the progress of each step on
 minute, with the rate and the time left.
 
 ### The class registry
+
+The plan replaces this registry. [ADR 0020](docs/adr/0020-classes-are-wordnet-synsets.md)
+keys the classes by WordNet synsets, in `config/classes`. Silver moves onto them in the
+next milestone.
 
 `CanonicalClass` in `domains/cv/src/lakehouse_cv/contract/class_registry.py` holds the vocabulary that
 silver writes. These are our classes, not any dataset's:
@@ -448,8 +481,9 @@ The loop, each step by hand:
 
 ## Bronze
 
-Bronze holds each dataset complete and raw. Many use cases read it, so it decides
-nothing about the content.
+Bronze pins each dataset complete and raw. It downloads the files, or links a complete
+copy. Many use cases read it, so it decides nothing about the content. See
+[ADR 0022](docs/adr/0022-an-outside-input-is-pinned-where-it-enters.md).
 
 - Every file that the publisher publishes is there: a split without labels, an
   evaluation kit, a dataset card, an annotation that no reader uses yet.
@@ -524,6 +558,9 @@ export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
 Materialize the asset by hand in the UI. Nothing schedules it.
+
+The plan moves the event files out of bronze. A later record feeds them to
+`silver/curated`. The pin rules of ADR 0022 stay.
 
 ## Running it
 
