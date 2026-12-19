@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0021: The layers hold annotations, and config and media sit beside them
 
-- Status: accepted
+- Status: accepted. Rule 10 is superseded by 0024.
 - Date: 2026-12-19
 
 ## Context
