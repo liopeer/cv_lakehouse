@@ -121,6 +121,24 @@ GROUP_FINDING_SCHEMA = pa.schema(
     ]
 )
 
+GOLD_WORK_QUEUE_SCHEMA = pa.schema(
+    [
+        pa.field(name="image_key", type=pa.string(), nullable=False),
+        pa.field(name="role", type=pa.string(), nullable=False),
+        pa.field(name="image_path", type=pa.string(), nullable=False),
+        # The distinct values of `FindingCheck` of the findings on the image, sorted.
+        pa.field(name="checks", type=pa.list_(pa.string()), nullable=False),
+        pa.field(name="finding_count", type=pa.int64(), nullable=False),
+        # The boxes that the findings name, sorted.
+        pa.field(name="box_ids", type=pa.list_(pa.string()), nullable=False),
+        # The classes that a curator boxes or checks to resolve the findings, sorted.
+        pa.field(name="wanted_classes", type=pa.list_(pa.string()), nullable=False),
+        # The place in the queue, from 1: test, then val, then train, then the image
+        # with more findings, then the image key.
+        pa.field(name="priority", type=pa.int64(), nullable=False),
+    ]
+)
+
 GOLD_GROUP_TABLES: tuple[TableSpec, ...] = (
     TableSpec(
         name="images",
@@ -152,6 +170,13 @@ GOLD_GROUP_TABLES: tuple[TableSpec, ...] = (
         schema=GROUP_FINDING_SCHEMA,
         key=("check", "image_key", "detail"),
         description="What the merge found to check, such as a contested box.",
+    ),
+    TableSpec(
+        name="work_queue",
+        layer=Layer.GOLD,
+        schema=GOLD_WORK_QUEUE_SCHEMA,
+        key=("priority",),
+        description="One row per image with a finding, in the order to review them.",
     ),
 )
 
