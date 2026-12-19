@@ -66,14 +66,14 @@ engines on the first start. See [triton/README.md](triton/README.md).
 | Layer | What it is | How it materializes |
 | --- | --- | --- |
 | bronze | the raw dataset, complete, as published, pinned | download it, or link a complete copy |
-| silver | one dataset, normalised | two Parquet files per split, on the class registry, and two of vectors |
+| silver | one dataset, normalised | two Parquet files per split, on WordNet synsets, and two of vectors |
 | gold | every dataset in one table set | two Parquet files per dataset and split, with a role |
 
 Bronze pins every file that a dataset publishes, in the layout of a manual download. It
 downloads the files or links a complete copy, and verifies each file against its size
 and checksum. See [Bronze](#bronze) below. Silver keeps
-every class the registry knows. A consumer picks the classes it wants, so a new class
-costs a silver rebuild, not a download. A silver rebuild reads no network.
+every box on the synset of its category. A consumer picks the classes it wants, so a new
+class costs a silver rebuild, not a download. A silver rebuild reads no network.
 
 Gold is the union of every silver dataset on disk. See [Gold](#gold) below.
 
@@ -163,8 +163,11 @@ the files and then of the log, and compares it with the source box:
   `is_class_corrected` and `is_geometry_corrected` mark a change.
 - A corrected box keeps its `attr_*` grades and its `source_class`. A drawn box has
   neither.
-- A label that the class registry does not name becomes `other`, and `source_class`
-  carries the label. To make it a class, add it to the registry.
+- A label is a synset of `config/classes`, or a label from before the synsets: `face`,
+  `license_plate`, `head`, `person`, `text` and `other`. Any other label becomes
+  `other.n.01`, and `source_class` carries the label.
+- A label that names the class of the box, or an `is_a` ancestor of it, changes
+  nothing. Gold shows a `man.n.01` box as `person.n.01`.
 - The check `corrections_are_applied` lists such labels, and the events that found no
   image. It warns and never blocks.
 - `_silver.json` names the last log entry that silver folded, and `_gold.json` copies it.
@@ -230,33 +233,28 @@ the next run takes every closed part. The cache never shrinks. Deleting it embed
 vector again, and changes none. The run log reports the progress of each step once a
 minute, with the rate and the time left.
 
-### The class registry
+### The classes
 
-The plan replaces this registry. [ADR 0020](docs/adr/0020-classes-are-wordnet-synsets.md)
-keys the classes by WordNet synsets, in `config/classes`. Silver moves onto them in the
-next milestone.
+Silver writes a WordNet 3.0 synset in `class_name`, such as `person.n.01` or
+`man.n.01`. `source_class` keeps the name of the publisher. See
+[ADR 0020](docs/adr/0020-classes-are-wordnet-synsets.md) and
+[ADR 0032](docs/adr/0032-silver-writes-synsets.md).
 
-`CanonicalClass` in `domains/cv/src/lakehouse_cv/contract/class_registry.py` holds the vocabulary that
-silver writes. These are our classes, not any dataset's:
+The asset `config/classes` builds the class tables from WordNet, the category lists in
+bronze and the decision CSV files in `domains/cv/src/lakehouse_cv/config/`:
 
-| id | name |
+| File | Content |
 | --- | --- |
-| 0 | face |
-| 1 | license_plate |
-| 2 | head |
-| 3 | person |
-| 4 | text |
-| 5 | other |
+| `source_class_map.csv` | the synset of each category of a source. LVIS names its own synsets. |
+| `custom_classes.csv` | the classes that WordNet lacks, each with one WordNet parent |
+| `part_of_edges.csv` | a part inside a parent box, such as a face inside a head |
+| `target_classes.csv` | the classes that gold holds |
+| `coverage_rules.csv` | what a missing box means, per set and class. See [Coverage](#coverage). |
 
-The enum is the source of truth, so no id ever shifts. To add a class, append a member
-with the next free value.
-
-A source maps its own category names onto these names in its `DatasetSpec`. A category
-that the map omits falls to `default_class`, which every source sets, so a gap in a map
-never loses a box. Open Images boxes 601 classes and names four of them, so the rest
-land as `other`: silver keeps the box and loses the label, and `source_class` still
-carries what the source called it. What `other` is worth is a question for a training
-pipeline, not for silver.
+A category without a row falls to `other.n.01`. Silver keeps the box, and the check
+`classes_are_mapped` warns. A change of `source_class_map.csv` rebuilds the silver of
+that set only. A change of `target_classes.csv` rebuilds gold only, when each target
+is already a class.
 
 ### Coverage
 
@@ -278,6 +276,28 @@ row per set and class, with a status and a reason. The class `*` stands for ever
 that the set maps a category to. A row that names a class wins over `*`. The asset
 `config/coverage_rules` expands `*` on the classes, checks every row, and writes
 `config/coverage_rules/builds/<id>/coverage_rules.parquet`. Every set needs a rule.
+
+Silver writes every claim that a publisher makes per image, as synsets, in
+`coverage/<split>.parquet`. It does not read the rules, so a change of a rule rebuilds no
+silver.
+
+| Set | Publisher field | Claim |
+| --- | --- | --- |
+| lvis | `neg_category_ids` | absent |
+| lvis | `not_exhaustive_category_ids` | partial |
+| lvis | a category with a box on the image, and in neither list | exhaustive |
+| open_images | a verified image label with confidence 1 | exhaustive |
+| open_images | a verified image label with confidence 0 | absent |
+| open_images | a group-of box | partial |
+| coco, coco_wholebody | a crowd box | partial |
+
+Two categories on one synset give one claim: partial, then exhaustive, then absent. A
+claim on a category without a synset drops, and the run metadata counts it. The check
+`coverage_is_valid` blocks on a bad claim. The check `absent_classes_have_no_box` warns
+on a box of a class that the publisher claims absent.
+
+A reader resolves a claim in this order: the claim of the image, then the rule of the
+set, else unknown. Gold and the exports do not read the claims yet.
 
 ### Settings
 
@@ -322,8 +342,13 @@ them can enforce its own licence rule.
 ### Gold
 
 Gold joins the silver datasets into one table set. A consumer reads gold and no silver.
-Gold is a pure function of silver: it reads no earlier gold, no clock and no setting, so
-a rebuild from the same silver gives the same rows.
+Gold is a pure function of silver and the classes: it reads no earlier gold, no clock
+and no setting, so a rebuild from the same inputs gives the same rows.
+
+- Gold holds a box when a target class is its synset or an `is_a` ancestor of it. The
+  box carries the nearest such target in `class_name`: a `man.n.01` box is
+  `person.n.01` in gold. A tie takes the lowest name.
+- Gold holds no box of another class, and no image without a box.
 
 - A row carries `image_id` or `box_id`, the dataset, the split and a role.
 - A role is `train`, `val` or `test`. Each source maps its own split names onto the
@@ -393,14 +418,14 @@ A read only HTTP API serves gold, so a consumer needs no access to the lake file
 
 ```bash
 make api
-curl 'localhost:8000/v1/boxes?dataset=wider_face&role=val&class_name=face&release=1'
+curl 'localhost:8000/v1/boxes?dataset=wider_face&role=val&class_name=face.n.01&release=1'
 ```
 
 | Endpoint | Rows |
 | --- | --- |
 | `/v1/meta` | the gold manifest: the build, the datasets, the splits and their roles, and the model of the vectors |
 | `/v1/releases`, `/v1/releases/{n}` | the eval releases, each with its files |
-| `/v1/classes` | the class registry, also before gold exists |
+| `/v1/classes` | the target classes of gold, with `class_name` and `display_name`. Empty before gold exists |
 | `/v1/images` | one per image |
 | `/v1/images/count` | none: `{"count": n}`, the number of images that the filter selects |
 | `/v1/boxes` | one per box |
@@ -411,7 +436,7 @@ curl 'localhost:8000/v1/boxes?dataset=wider_face&role=val&class_name=face&releas
 | --- | --- |
 | `dataset`, `split`, `role` | rows of these datasets, splits or roles |
 | `release` | which val and test rows: the number of a release, or `draft` |
-| `class_name` | boxes of these classes. Not on `/v1/images` and `/v1/embeddings` |
+| `class_name` | boxes of these target synsets. Not on `/v1/images` and `/v1/embeddings` |
 | `commercial_use` | rows of the datasets with this licence answer |
 | `shard`, `num_shards` | the images of one shard, and their boxes and vectors |
 | `limit`, `after` | one page. `limit` is 1000 by default and at most 100000 |
@@ -500,6 +525,7 @@ $CV_LAKEHOUSE_ROOT/
     _silver.json                     the current build
     builds/<id>/images/<split>.parquet   one row per image
     builds/<id>/boxes/<split>.parquet    one row per box, XYWH pixels, exact floats
+    builds/<id>/coverage/<split>.parquet one row per claim of the publisher, per image and synset
   silver/<dataset>_embeddings/
     _embeddings.json                 the current build, and the silver build it covers
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id
@@ -636,7 +662,8 @@ ops:
    dataset publishes in `published_files`, with a size and a checksum, reports its
    image root, and returns a `labelformat` reader over the raw labels. It holds no
    download code: bronze downloads, verifies and unpacks the files.
-2. Give it a `DatasetSpec` (`contract/dataset_spec.py`) that maps its category names onto canonical class names.
+2. Give it a `DatasetSpec` (`contract/dataset_spec.py`). Map each of its categories to a
+   synset in `config/source_class_map.csv`, and add a row to `config/coverage_rules.csv`.
 3. Register it in `sources/source_registry.py`. Its bronze and silver assets then
    appear on their own.
 

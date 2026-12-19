@@ -31,6 +31,9 @@ A domain is one package under `domains/`. It has these parts:
 | `transforms/` | The code that fills silver and gold. |
 | `defs/` | The Dagster wiring. It decides nothing about the content. |
 
+`lakehouse_cv/config/` holds the decision CSV files of the CV domain: the class map, the
+custom classes, the edges, the target classes and the coverage rules.
+
 Follow these import rules. `tests/test_import_direction.py` checks them.
 
 - Core imports no domain.

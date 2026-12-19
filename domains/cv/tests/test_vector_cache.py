@@ -47,7 +47,7 @@ def _write_part(*, cache_dir: Path, keys: list[tuple[str, int]]) -> None:
         }
     )
     vectors = np.array([[float(crop_x), 1.0] for _, crop_x in keys], dtype=np.float32)
-    writer = PartWriter(vector_format=VECTOR_FORMAT, cache_dir=UPath(cache_dir))
+    writer = PartWriter(schema=VECTOR_FORMAT.stored_schema, cache_dir=UPath(cache_dir))
     writer.add(
         build_vector_batch(vector_format=VECTOR_FORMAT, rows=rows, vectors=vectors)
     )
