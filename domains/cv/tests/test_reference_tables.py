@@ -40,7 +40,7 @@ from tests.lake_runs import materialize_bronze_links, run_assets
 SYNSET_NAME = re.compile(r"^[a-z0-9_.'-]+\.n\.\d{2}$")
 
 
-def _synset(name: str, *hypernyms: str) -> NounSynset:
+def _synset(name: str, hypernyms: tuple[str, ...] = ()) -> NounSynset:
     return NounSynset(
         name=name, lemmas=(name.split(".")[0],), gloss=f"a {name}", hypernyms=hypernyms
     )
@@ -50,12 +50,12 @@ WORDNET = {
     synset.name: synset
     for synset in (
         _synset("entity.n.01"),
-        _synset("person.n.01", "entity.n.01"),
-        _synset("man.n.01", "person.n.01"),
-        _synset("face.n.01", "entity.n.01"),
-        _synset("head.n.01", "entity.n.01"),
-        _synset("knife.n.01", "entity.n.01"),
-        _synset("weapon.n.01", "entity.n.01"),
+        _synset(name="person.n.01", hypernyms=("entity.n.01",)),
+        _synset(name="man.n.01", hypernyms=("person.n.01",)),
+        _synset(name="face.n.01", hypernyms=("entity.n.01",)),
+        _synset(name="head.n.01", hypernyms=("entity.n.01",)),
+        _synset(name="knife.n.01", hypernyms=("entity.n.01",)),
+        _synset(name="weapon.n.01", hypernyms=("entity.n.01",)),
     )
 }
 
@@ -246,6 +246,16 @@ def test_a_bad_decision_is_a_problem(
         tables=_build(decisions), decisions=decisions, wordnet=WORDNET
     )
     assert any(found.startswith(problem) for found in problems), problems
+
+
+def test_a_cycle_needs_one_relation() -> None:
+    decisions = _decisions(
+        part_of_edges=[{"child": "person.n.01", "parent": "man.n.01"}]
+    )
+    problems = find_reference_problems(
+        tables=_build(decisions), decisions=decisions, wordnet=WORDNET
+    )
+    assert not any("cycle" in problem for problem in problems), problems
 
 
 def test_the_decisions_map_every_category_of_each_source() -> None:

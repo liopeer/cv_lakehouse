@@ -5,8 +5,10 @@
 from pathlib import Path
 
 import pytest
+from upath import UPath
 
 from lakehouse_core.published_files import reject_incomplete_copy
+from lakehouse_cv.sources.coco_json import read_coco_categories
 from lakehouse_cv.sources.lvis import LvisSource
 from tests.fixtures import make_lvis as _fixture
 
@@ -44,3 +46,10 @@ def test_the_images_are_in_another_bronze(tmp_path: Path) -> None:
     assert source.image_source_name == "coco"
     with pytest.raises(TypeError, match="bronze/coco"):
         source.image_root(bronze_dir=_fixture(tmp_path), split="train")
+
+
+def test_the_categories_are_read_without_the_rest_of_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "lvis_v1_val.json"
+    path.write_text('{"categories": [{"id": 1, "name": "person"}], "annotations": [')
+
+    assert read_coco_categories(UPath(path)) == [{"id": 1, "name": "person"}]

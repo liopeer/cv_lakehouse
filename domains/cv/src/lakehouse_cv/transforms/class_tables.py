@@ -142,16 +142,18 @@ def build_reference_tables(
         ),
     ]
     return {
-        "classes": pa.Table.from_pylist(class_rows, schema=CLASS_SCHEMA),
+        "classes": pa.Table.from_pylist(mapping=class_rows, schema=CLASS_SCHEMA),
         "class_edges": pa.Table.from_pylist(
-            [
+            mapping=[
                 {"child": child, "parent": parent, "relation": relation.value}
                 for child, parent, relation in sorted(set(edges))
             ],
             schema=CLASS_EDGE_SCHEMA,
         ),
         "source_class_map": pa.Table.from_pylist(
-            sorted(source_rows, key=lambda row: (row["dataset"], row["source_class"])),
+            mapping=sorted(
+                source_rows, key=lambda row: (row["dataset"], row["source_class"])
+            ),
             schema=SOURCE_CLASS_MAP_SCHEMA,
         ),
     }

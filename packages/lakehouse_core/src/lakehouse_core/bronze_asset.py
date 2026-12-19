@@ -11,7 +11,7 @@ the lake records its location, and every layer above reads bronze from there.
 # Dagster resolves the config and resource annotations at runtime, so this module
 # must not postpone its annotations.
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,6 +20,7 @@ from fsspec.core import split_protocol
 from upath import UPath
 
 from lakehouse_core.bronze_manifest import BRONZE_MANIFEST, BronzeManifest, BronzeMode
+from lakehouse_core.lake_paths import LakePaths
 from lakehouse_core.lake_resource import LakeResource
 from lakehouse_core.lake_store import LakeStore, is_local
 from lakehouse_core.manifest_files import write_manifest
@@ -33,6 +34,12 @@ from lakehouse_core.table_spec import Layer
 
 # The kind tags whose icons the Dagster UI shows for a host of published files.
 HOST_KINDS = {"huggingface.co": "huggingface", "storage.googleapis.com": "gcs"}
+
+# The layers that hold a dataset exactly as its publisher distributes it.
+PUBLISHED_LAYER_DIRS: dict[Layer, Callable[[LakePaths, str], UPath]] = {
+    Layer.BRONZE: LakePaths.bronze_dir,
+    Layer.REFERENCE: LakePaths.reference_dir,
+}
 
 
 class BronzeConfig(dg.Config):
@@ -71,6 +78,9 @@ def build_bronze_asset(
 ) -> dg.AssetsDefinition:
     """Build the download of a source. A reference dataset, such as WordNet, takes the
     same rules in the layer `reference`."""
+    if layer not in PUBLISHED_LAYER_DIRS:
+        raise ValueError(f"The layer {layer} holds no published dataset.")
+    layer_dir = PUBLISHED_LAYER_DIRS[layer]
     publication = source.publication
     name = publication.name
 
@@ -90,7 +100,7 @@ def build_bronze_asset(
         config: BronzeConfig,
         lake: LakeResource,
     ) -> dg.MaterializeResult:
-        bronze_dir = lake.paths.root / layer.value / name
+        bronze_dir = layer_dir(lake.paths, name)
         _remove_old_symlink(bronze_dir)
         if config.source_dir is not None:
             copy_dir = resolve_copy_dir(store=lake.store, source_dir=config.source_dir)

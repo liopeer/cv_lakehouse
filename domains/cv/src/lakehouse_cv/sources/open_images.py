@@ -265,6 +265,8 @@ HIERARCHY_FILE = "bbox_labels_600_hierarchy.json"
 
 def read_open_images_groups(bronze_dir: UPath) -> list[tuple[str, str]]:
     """Return each (child, parent) pair of the box hierarchy, as lower case MIDs."""
+    # The file also lists `Part` children, such as a laptop as a part of Building. They
+    # are too noisy for part_of, so part_of comes from a decision file (ADR 0020).
     pairs: list[tuple[str, str]] = []
     pending = [(json.loads((bronze_dir / HIERARCHY_FILE).read_text()), None)]
     while pending:

@@ -30,7 +30,8 @@ class ClassOrigin(StrEnum):
 
 
 class ClassRelation(StrEnum):
-    # The same box at a coarser class, from WordNet: a man is a person.
+    # The same box at a coarser class, from WordNet or the parent of a custom class: a
+    # man is a person.
     IS_A = "is_a"
     # A different box inside the parent box: a face is a part of a head.
     PART_OF = "part_of"
