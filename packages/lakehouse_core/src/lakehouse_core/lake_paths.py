@@ -28,3 +28,6 @@ class LakePaths:
 
     def media_dir(self, name: str) -> UPath:
         return self.root / "media" / name
+
+    def studio_dir(self, name: str) -> UPath:
+        return self.root / "studio" / name

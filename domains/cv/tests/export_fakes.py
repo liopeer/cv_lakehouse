@@ -12,23 +12,23 @@ import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
+from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1, EVENT_SCHEMA_V2
 
 EXPORT_URL = "http://studio-sync:8002"
 
 
-def serialize_events(rows: list[dict]) -> bytes:
+def serialize_events(*, rows: list[dict], schema_version: int) -> bytes:
+    schema = EVENT_SCHEMA_V1 if schema_version == 1 else EVENT_SCHEMA_V2
     sink = pa.BufferOutputStream()
-    pq.write_table(
-        table=pa.Table.from_pylist(mapping=rows, schema=EVENT_SCHEMA_V1), where=sink
-    )
+    pq.write_table(table=pa.Table.from_pylist(mapping=rows, schema=schema), where=sink)
     return sink.getvalue().to_pybytes()
 
 
 class FakeExportServer:
     """Publish event files as the export does, and serve them to an httpx client.
 
-    A row that names no `log_sequence` gets the next entry of the log.
+    A row that names no `log_sequence` gets the next entry of the log. A file of
+    schema version 1 is listed without a version, as the export before version 2 did.
     """
 
     def __init__(self) -> None:
@@ -37,7 +37,9 @@ class FakeExportServer:
         self.files: dict[str, bytes] = {}
         self.log_sequence = 0
 
-    def publish(self, dataset: str, rows: list[dict]) -> str:
+    def publish(
+        self, *, dataset: str, rows: list[dict], schema_version: int = 1
+    ) -> str:
         """Add one event file that holds these rows. Return its id."""
         listing = self.listings.setdefault(dataset, [])
         after = listing[-1]["last_log_sequence"] if listing else 0
@@ -47,7 +49,7 @@ class FakeExportServer:
                 self.log_sequence += 1
                 row = {**row, "log_sequence": self.log_sequence}
             logged.append(row)
-        content = serialize_events(logged)
+        content = serialize_events(rows=logged, schema_version=schema_version)
         sha256 = hashlib.sha256(content).hexdigest()
         sequence = len(listing) + 1
         event_file_id = f"{sequence:06d}-{sha256[:12]}"
@@ -68,6 +70,7 @@ class FakeExportServer:
                 "path": path,
                 "size": len(content),
                 "sha256": sha256,
+                **({} if schema_version == 1 else {"schema_version": schema_version}),
             }
         )
         self.files[f"/{path}"] = content

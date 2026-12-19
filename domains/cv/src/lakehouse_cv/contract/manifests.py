@@ -18,7 +18,7 @@ from lakehouse_cv.contract.split_roles import SplitRole
 SILVER_MANIFEST = "_silver.json"
 EMBEDDINGS_MANIFEST = "_embeddings.json"
 GOLD_MANIFEST = "_gold.json"
-CORRECTIONS_MANIFEST = "_corrections.json"
+STUDIO_EVENTS_MANIFEST = "_events.json"
 RELEASE_MANIFEST = "_release.json"
 # The copy of the manifest inside a build directory. A run writes it after every other
 # file of the build, so a build that holds it is whole.
@@ -27,6 +27,7 @@ CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
+CURATED_MANIFEST = "_curated.json"
 CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 
 
@@ -40,7 +41,7 @@ class CvBronzeManifest(BronzeManifest):
         return {"splits": list(self.splits)}
 
 
-class CorrectionEventFile(BaseModel):
+class StudioEventFile(BaseModel):
     # The LightlyStudio database that logged the events. A new database starts a new
     # chain.
     chain_id: str
@@ -55,6 +56,8 @@ class CorrectionEventFile(BaseModel):
     row_count: int
     # The pin: the size and the checksum that the download verified.
     file: PublishedFile
+    # The version of `contract/studio_events.py` that the file holds.
+    schema_version: int = 1
 
 
 class EventMarker(BaseModel):
@@ -64,11 +67,11 @@ class EventMarker(BaseModel):
     log_sequence: int
 
 
-class CorrectionsManifest(BaseModel):
-    """The curator edits of one dataset, in the order that bronze took them."""
+class StudioEventsManifest(BaseModel):
+    """The event files of one gold group, in the order that the asset pinned them."""
 
-    dataset: str
-    event_files: list[CorrectionEventFile] = Field(default_factory=list)
+    group: str
+    event_files: list[StudioEventFile] = Field(default_factory=list)
 
     @property
     def last_event(self) -> EventMarker | None:
@@ -144,6 +147,20 @@ class SilverManifest(BuildManifest):
     last_event: EventMarker | None = None
     # The build of config/classes that this silver read. None before silver read it.
     classes_build_id: str | None = None
+
+
+class CuratedManifest(BuildManifest):
+    """The annotation set of the curators. See ADR 0028."""
+
+    code_version: str
+    classes_build_id: str
+    # The data version of `studio/<group>_events` that the build folded, by group.
+    event_builds: dict[str, str]
+    # The build of `media/image_files/<source>` that resolved the files of version 1
+    # events, by image source. Empty without a version 1 event.
+    image_files_builds: dict[str, str] = Field(default_factory=dict)
+    # The last event that the build folded, by group. A group without an event has none.
+    last_events: dict[str, EventMarker] = Field(default_factory=dict)
 
 
 class EmbeddingsManifest(BuildManifest):

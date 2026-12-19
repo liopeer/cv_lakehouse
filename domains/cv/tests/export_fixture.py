@@ -15,7 +15,7 @@ import pyarrow as pa
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import CLASS_EDGE_SCHEMA, CLASS_SCHEMA
 from lakehouse_cv.contract.deployment_settings import TrustSettings
-from lakehouse_cv.transforms.export_collapse import GoldBox, GoldMember
+from lakehouse_cv.transforms.export_collapse import ExportBox, GoldBox, GoldMember
 from lakehouse_cv.transforms.export_targets import TargetMap
 from lakehouse_cv.transforms.trust_merge import TrustPolicy
 
@@ -107,6 +107,30 @@ def make_gold_box(
         w=100.0,
         h=100.0,
         members=(GoldMember(dataset=dataset, box_id=box_id, iou=1.0),),
+        contested=contested,
+        commercial_use=commercial_use,
+    )
+
+
+def make_export_box(
+    *,
+    box_id: str = "b1",
+    target: str = "person",
+    side: float = 100.0,
+    contested: bool = False,
+    commercial_use: bool = True,
+) -> ExportBox:
+    return ExportBox(
+        box_id=box_id,
+        image_key=IMAGE_KEY,
+        target=target,
+        class_name="person.n.01",
+        dataset="coco",
+        x=0.0,
+        y=0.0,
+        w=side,
+        h=side,
+        members=(),
         contested=contested,
         commercial_use=commercial_use,
     )

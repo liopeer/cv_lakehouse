@@ -17,6 +17,7 @@ class Layer(StrEnum):
     EXPORTS = "exports"
     CONFIG = "config"
     MEDIA = "media"
+    STUDIO = "studio"
 
 
 @dataclass(frozen=True)

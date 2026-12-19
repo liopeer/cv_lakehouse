@@ -152,6 +152,22 @@ annotation set, `silver/curated`, which feeds the merge in gold. See
   merges `silver/curated`. They hold `source`, false and false.
 - `last_event` in `_silver.json` stays null.
 
+`silver/curated` folds the event files of every `studio/<group>_events`. Its tables are
+keyed by the image key, the sha256 of the image bytes:
+
+| Table | Row |
+| --- | --- |
+| `boxes` | a box that a curator edited or drew, under the id `md5(curated/<chain>/<LightlyStudio id>)` |
+| `supersessions` | a box of another set that a curated box or a tombstone replaces |
+| `coverage` | a class that a curator saw on a reviewed image, with the status `exhaustive` |
+| `confirmations` | a box that was on a reviewed image |
+
+- The last event of a LightlyStudio box wins. An event that supersedes a curated box
+  replaces it, and takes over what it superseded.
+- An event with a synset outside `config/classes`, or a box without an area, is left
+  out. The check `curated_events_are_valid` counts them, and warns.
+- Gold does not read `silver/curated` yet.
+
 ### Flagged boxes
 
 Silver keeps every box a source publishes, including the ones a flag disqualifies, and
@@ -281,8 +297,8 @@ A `part_of` edge names a part box that lies inside a parent box. The edges:
 | `wheel.n.01` | `bicycle.n.01` |
 
 An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
-`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. The
-gold groups check the parts, see [The gold groups](#the-gold-groups).
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
+asset reads the edges yet. A later change checks the parts in gold.
 
 The asset `config/classes` fails when an edge names a name that is not a class. It
 also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
@@ -573,14 +589,20 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/class_embeddings.parquet  one text vector per class and prompt
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
-  bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
-    _corrections.json            every event file, with its checksum
+  studio/<group>_events/         the edits and reviews of the curators of one gold group
+    _events.json                 every event file, with its checksum and schema version
     events/<chain>/<id>/events.parquet   one immutable event file
   silver/<dataset>/
     _silver.json                     the current build
     builds/<id>/images/<split>.parquet   one row per image
     builds/<id>/boxes/<split>.parquet    one row per box, XYWH pixels, exact floats
     builds/<id>/coverage/<split>.parquet one row per claim of the publisher, per image and synset
+  silver/curated/
+    _curated.json                    the current build, and the last event of each group
+    builds/<id>/boxes.parquet        one row per box that a curator edited or drew
+    builds/<id>/supersessions.parquet    one row per box of another set that a curated box replaces
+    builds/<id>/coverage.parquet     one row per class that a curator reviewed on an image
+    builds/<id>/confirmations.parquet    one row per box on a reviewed image
   silver/<dataset>_embeddings/
     _embeddings.json                 the current build, and the silver build it covers
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id
@@ -619,7 +641,7 @@ groups, which the sync no longer writes.
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
-2. Materialize `bronze/<dataset>_corrections`. It fetches an event file of the edits.
+2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
 3. The next sync writes gold. The edited boxes stay as the curator left them.
 
 Until gold merges `silver/curated`, no edit reaches gold or a release.
@@ -684,28 +706,26 @@ has no box, and neither has some larger face.
 
 A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit.
 The export of [studio/](studio/README.md) publishes the logged edits of a dataset as
-event files, and the asset `bronze/<dataset>_corrections` fetches them. See
-[ADR 0014](docs/adr/0014-curator-edits-are-bronze-events.md).
+event files. The asset `studio/<group>_events` fetches the files of one gold group. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 ```
 
 - An event file is one Parquet file that never changes. It holds one row per edited
-  box: the box as LightlyStudio held it, or a tombstone.
-- Bronze verifies the size and the checksum of a file, and pins them in
-  `_corrections.json`.
+  box: the box as LightlyStudio held it, or a tombstone. Schema version 2 adds reviews.
+- The asset verifies the size, the checksum and the schema version of a file, and pins
+  them in `_events.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
-  fails when the chain breaks, or when the export lists fewer files than bronze holds.
-- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, so a
+  fails when the chain breaks, or when the export lists fewer files than the asset holds.
+- A new LightlyStudio database starts a new chain. The asset keeps the old chain, so a
   lost database loses no edit.
+- The data version is a digest of every pinned file.
 - The asset has no upstream asset, so the graph stays acyclic.
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
 Materialize the asset by hand in the UI. Nothing schedules it.
-
-The plan moves the event files out of bronze. A later record feeds them to
-`silver/curated`. The pin rules of ADR 0022 stay.
 
 ## Running it
 
@@ -768,7 +788,7 @@ packages/lakehouse_core/src/lakehouse_core/
   fingerprints.py      the digest behind the code versions
 domains/cv/src/lakehouse_cv/
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
-  sources/           one module per dataset, the registry, and the corrections export
+  sources/           one module per dataset, the registry, and the studio events export
   transforms/        normalise, embed, write silver, build gold
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
