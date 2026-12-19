@@ -1,7 +1,7 @@
 name: "mobileclip_s0"
 backend: "python"
 max_batch_size: 0
-# The client reads this, and keys the vectors by it. Bump it when the resize changes.
+# The client keys each vector by this. Bump it when a change to the decode or resize changes a vector.
 parameters {
   key: "preprocessing"
   value: { string_value: "dali-1" }
