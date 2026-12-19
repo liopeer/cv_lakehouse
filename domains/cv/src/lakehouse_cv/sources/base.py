@@ -11,7 +11,6 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from labelformat.model.category import Category
 from labelformat.model.object_detection import ObjectDetectionInput
 from PIL import Image as PILImage
 from upath import UPath
@@ -19,15 +18,11 @@ from upath import UPath
 from lakehouse_core.bronze_manifest import BronzeManifest
 from lakehouse_core.published_files import PublishedFile
 from lakehouse_core.published_source import Publication, PublishedSource
-from lakehouse_cv.contract.class_registry import CanonicalClass
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.manifests import CvBronzeManifest
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
-
-LABELFORMAT_CATEGORIES: list[Category] = [
-    Category(id=member.value, name=member.class_name) for member in CanonicalClass
-]
 
 
 @dataclass(frozen=True)
@@ -49,13 +44,23 @@ class RawBox:
 
 
 @dataclass(frozen=True)
+class RawCoverage:
+    """One claim of the publisher on an image, for a category as it names it."""
+
+    source_class: str
+    status: CoverageStatus
+
+
+@dataclass(frozen=True)
 class RawImage:
-    """One image, and every box its source publishes for it, flagged ones included."""
+    """One image, every box its source publishes for it, flagged ones included, and
+    the claims of the publisher on it."""
 
     file_name: str
     width: int
     height: int
     boxes: tuple[RawBox, ...] = ()
+    coverage: tuple[RawCoverage, ...] = ()
 
 
 @runtime_checkable

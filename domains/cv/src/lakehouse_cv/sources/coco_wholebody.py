@@ -39,6 +39,7 @@ from lakehouse_cv.sources.coco import SPEC as COCO_SPEC
 from lakehouse_cv.sources.coco_json import (
     CocoObject,
     RawImageObjectDetectionInput,
+    build_crowd_coverage,
     build_crowd_flagged_box,
     build_raw_box,
     coco_image_path,
@@ -97,8 +98,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={"person": "person", "face": "face"},
-    default_class="other",
     notes=(
         "Face and hand boxes for the persons of COCO. Silver reads the images in "
         "bronze/coco.\n\n"
@@ -137,20 +136,20 @@ class CocoWholeBodySource(AnnotationOnlySource, BoxAttributeSource):
             annotation_fields=ANNOTATION_FIELDS,
         )
         for image, image_annotations in coco_json.iter_images_with_annotations():
+            boxes = tuple(
+                box
+                for annotation in image_annotations
+                for box in _build_person_boxes(
+                    annotation=annotation,
+                    person_class=coco_json.class_name_by_id[annotation["category_id"]],
+                )
+            )
             yield RawImage(
                 file_name=coco_image_path(image),
                 width=int(image["width"]),
                 height=int(image["height"]),
-                boxes=tuple(
-                    box
-                    for annotation in image_annotations
-                    for box in _build_person_boxes(
-                        annotation=annotation,
-                        person_class=coco_json.class_name_by_id[
-                            annotation["category_id"]
-                        ],
-                    )
-                ),
+                boxes=boxes,
+                coverage=build_crowd_coverage(boxes),
             )
 
 

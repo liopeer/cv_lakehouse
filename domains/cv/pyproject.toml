@@ -24,6 +24,7 @@ dependencies = [
     "pillow>=12.3.0",
     "pyarrow>=17.0.0",
     "pydantic-settings>=2.15.0",
+    "pyyaml>=6",
     "tritonclient[grpc]>=2.72.0",
     "uvicorn>=0.52.4",
 ]

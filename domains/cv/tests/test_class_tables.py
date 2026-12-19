@@ -6,12 +6,14 @@
 them."""
 
 import re
+import tarfile
 from pathlib import Path
 
 import pytest
 from upath import UPath
 
 from lakehouse_core.parquet_files import read_parquet_table
+from lakehouse_core.published_files import unpack_archive_beside
 from lakehouse_cv.contract.config_tables import class_table_file
 from lakehouse_cv.contract.manifests import ClassesManifest, build_dir
 from lakehouse_cv.defs import config
@@ -290,16 +292,11 @@ def test_a_cycle_needs_one_relation() -> None:
     assert not any("cycle" in problem for problem in problems), problems
 
 
-def test_the_decisions_map_every_category_of_each_source() -> None:
+def test_the_decisions_map_the_categories_of_known_sources() -> None:
     decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
-    mapped = {
-        (row["dataset"], row["source_class"]) for row in decisions.source_class_map
-    }
-    for name, source in SOURCE_BY_NAME.items():
-        if name == "lvis":
-            continue
-        for source_class in source.spec.category_map:
-            assert (name, source_class.lower()) in mapped
+    datasets = {row["dataset"] for row in decisions.source_class_map}
+    # LVIS names its synsets in bronze, so no decision maps it.
+    assert datasets == set(SOURCE_BY_NAME) - {"lvis"}
 
 
 def test_every_decided_class_is_named_like_a_synset() -> None:
@@ -403,3 +400,17 @@ def test_a_csv_change_changes_the_code_version(
         file.write("left.n.03,person.n.01\n")
     monkeypatch.setattr(target=config, name="CONFIG_CSV_DIR", value=csv_dir)
     assert config.derive_classes_code_version() != before
+
+
+def test_the_dict_dir_is_where_the_archive_unpacks(tmp_path: Path) -> None:
+    dict_dir = tmp_path / "src" / "WordNet-3.0" / "dict"
+    dict_dir.mkdir(parents=True)
+    (dict_dir / "data.noun").write_text("  1 licence\n")
+    archive = tmp_path / "wordnet" / "WordNet-3.0.tar.gz"
+    archive.parent.mkdir()
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(tmp_path / "src" / "WordNet-3.0", arcname="WordNet-3.0")
+
+    unpack_archive_beside(archive)
+
+    assert (wordnet_dict_dir(UPath(archive.parent)) / "data.noun").is_file()

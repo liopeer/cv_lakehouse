@@ -73,7 +73,6 @@ def _write_silver(silver_dir: Path, boxes: Sequence[tuple[float, ...]] = ()) -> 
                         source_box_index=box_index,
                     ),
                     box_index=box_index,
-                    class_id=0,
                     class_name="face",
                     source_class="face",
                     x=x,

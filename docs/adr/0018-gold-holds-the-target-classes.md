@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0018: Gold holds only the target classes
 
-- Status: accepted
+- Status: accepted. The rule on `TARGET_CLASS_NAMES` is superseded by 0032.
 - Date: 2026-10-19
 
 ## Context
