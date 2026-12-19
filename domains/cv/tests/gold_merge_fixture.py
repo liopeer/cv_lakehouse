@@ -41,6 +41,8 @@ COMMERCIAL_USE = {
     "lvis": False,
     "coco_wholebody": False,
     "curated": True,
+    "open_images": True,
+    "textocr": True,
 }
 
 # The dev settings, with one more rank: LVIS babies are loose, so COCO wins their
@@ -56,6 +58,8 @@ TRUST = TrustSettings.model_validate(
             {"dataset": "coco_wholebody", "class_name": None, "rank": 40},
             {"dataset": "coco_wholebody", "class_name": "face.n.01", "rank": 70},
             {"dataset": "wider_face", "class_name": None, "rank": 50},
+            {"dataset": "open_images", "class_name": None, "rank": 50},
+            {"dataset": "textocr", "class_name": None, "rank": 50},
         ],
         "class_overrides": [
             {"class_name": "face.n.01", "match_iou": 0.5, "uplift_iou": None}

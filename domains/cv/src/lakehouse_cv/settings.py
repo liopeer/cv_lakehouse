@@ -56,5 +56,11 @@ class CvLakePaths(LakePaths):
     def gold_build_dir(self, build_id: str) -> UPath:
         return build_dir(layer_dir=self.gold_dir(), build_id=build_id)
 
+    def gold_group_dir(self, group: str) -> UPath:
+        return self.gold_dir() / group
+
+    def gold_group_build_dir(self, *, group: str, build_id: str) -> UPath:
+        return build_dir(layer_dir=self.gold_group_dir(group), build_id=build_id)
+
     def gold_release_dir(self, release: int) -> UPath:
         return self.gold_dir() / "releases" / f"{release:04d}"

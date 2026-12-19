@@ -207,6 +207,32 @@ class GoldManifest(BuildManifest):
     target_classes: list[GoldClass] = Field(default_factory=list)
 
 
+class GoldInput(BaseModel):
+    """One annotation set that a gold group merged."""
+
+    dataset: str
+    silver_build_id: str
+    silver_code_version: str
+    license: str
+    commercial_use: bool
+    # The last curator edit that the silver build folded.
+    last_event: EventMarker | None = None
+
+
+class GoldGroupManifest(BuildManifest):
+    """The pointer to the build of one gold group that a reader takes. See ADR 0026."""
+
+    built_at: datetime
+    code_version: str
+    group: str
+    inputs: list[GoldInput]
+    trust_build_id: str
+    classes_build_id: str
+    coverage_rules_build_id: str
+    # The build of media/image_files of each image source of the group.
+    image_files_build_ids: dict[str, str]
+
+
 class ReleaseFile(BaseModel):
     # Relative to the release directory.
     path: str
