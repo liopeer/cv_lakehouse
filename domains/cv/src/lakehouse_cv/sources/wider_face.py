@@ -33,6 +33,9 @@ from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.sources.base import (
     BoxAttributeSource,
     BronzeSource,
+    FileImageSizeReader,
+    ImageSizeReader,
+    ImageSizeSource,
     RawBox,
     RawImage,
     read_image_size,
@@ -124,7 +127,7 @@ SPEC = DatasetSpec(
 )
 
 
-class WiderFaceSource(BronzeSource, BoxAttributeSource):
+class WiderFaceSource(BronzeSource, BoxAttributeSource, ImageSizeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
     image_archives = ("WIDER_train.zip", "WIDER_val.zip", "WIDER_test.zip")
@@ -155,11 +158,27 @@ class WiderFaceSource(BronzeSource, BoxAttributeSource):
         it background, which teaches a detector not to fire there. Silver keeps it with
         the flag, and its consumer decides.
         """
+        return self.read_raw_images_with_sizes(
+            bronze_dir=bronze_dir, split=split, image_sizes=FileImageSizeReader()
+        )
+
+    def read_raw_images_with_sizes(
+        self, *, bronze_dir: UPath, split: str, image_sizes: ImageSizeReader
+    ) -> Iterator[RawImage]:
         _check_split(split)
         image_root = self.image_root(bronze_dir=bronze_dir, split=split)
-        annotation_file = _annotation_file(bronze_dir=bronze_dir, split=split)
-        for filename, rows in _read_annotation_blocks(annotation_file):
-            width, height = read_image_size(image_root / filename)
+        blocks = list(
+            _read_annotation_blocks(
+                _annotation_file(bronze_dir=bronze_dir, split=split)
+            )
+        )
+        sizes = image_sizes.read_sizes(
+            [image_root / filename for filename, _ in blocks]
+        )
+        for (filename, rows), size in zip(blocks, sizes, strict=True):
+            if size is None:
+                continue
+            width, height = size
             yield RawImage(
                 file_name=filename,
                 width=width,

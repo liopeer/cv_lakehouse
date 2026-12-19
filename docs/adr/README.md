@@ -67,3 +67,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0033](0033-is-a-and-part-of-form-no-cycle-together.md) | The is_a and part_of edges form no cycle together |
 | [0034](0034-gold-merges-the-curated-set.md) | Gold merges the curated set into every group |
 | [0035](0035-lightlystudio-shows-silver-read-only.md) | LightlyStudio shows silver read-only through the gold API |
+| [0037](0037-silver-takes-image-sizes-from-media.md) | Silver takes the image sizes from media |

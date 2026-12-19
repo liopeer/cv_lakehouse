@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.16.0](https://github.com/liopeer/cv_lakehouse/compare/v0.15.0...v0.16.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cv:** merge silver/curated into every gold group ([#134](https://github.com/liopeer/cv_lakehouse/issues/134))
+
+### Features
+
+* **cv:** fetch the images of an export release ([#127](https://github.com/liopeer/cv_lakehouse/issues/127)) ([382dab8](https://github.com/liopeer/cv_lakehouse/commit/382dab83467eb55e4f07e1932b9de96cbbaa2f74))
+* **cv:** merge silver/curated into every gold group ([#134](https://github.com/liopeer/cv_lakehouse/issues/134)) ([6a1f77f](https://github.com/liopeer/cv_lakehouse/commit/6a1f77fbcde85f2abad0576e6b04427ea70874df))
+* **cv:** serve read-only silver views from the gold API ([#135](https://github.com/liopeer/cv_lakehouse/issues/135)) ([343d475](https://github.com/liopeer/cv_lakehouse/commit/343d475110d6ddf2d3a2ac68426ba38f3379e189))
+
+
+### Performance
+
+* **cv:** take silver image sizes from the media hashes ([#140](https://github.com/liopeer/cv_lakehouse/issues/140)) ([9553955](https://github.com/liopeer/cv_lakehouse/commit/955395533a12a9991d6a8daefc1482c9bd4b6683))
+
 ## [0.15.0](https://github.com/liopeer/cv_lakehouse/compare/v0.14.0...v0.15.0) (2026-12-19)
 
 

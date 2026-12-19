@@ -31,6 +31,7 @@ from lakehouse_cv.contract.manifests import (
     SILVER_MANIFEST,
     ClassesManifest,
     CvBronzeManifest,
+    MediaManifest,
     SilverManifest,
     build_dir,
 )
@@ -41,9 +42,14 @@ from lakehouse_cv.contract.silver_tables import (
     images_file,
 )
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
+from lakehouse_cv.defs.media import build_image_files_key
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
-from lakehouse_cv.sources.base import AnnotationOnlySource, read_raw_images
+from lakehouse_cv.sources.base import (
+    AnnotationOnlySource,
+    ImageSizeSource,
+    read_raw_images,
+)
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
 from lakehouse_cv.transforms.class_tables import (
     derive_class_slice_fingerprint,
@@ -56,9 +62,14 @@ from lakehouse_cv.transforms.layer_builds import (
     discard_build,
     publish_build,
     read_build_manifest,
+    read_media_build,
     read_silver_manifest,
     reuse_whole_build,
     silver_build_dir,
+)
+from lakehouse_cv.transforms.media_image_sizes import (
+    MediaImageSizeReader,
+    read_media_image_sizes,
 )
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 from lakehouse_cv.transforms.progress_log import ProgressLog, iter_with_progress
@@ -90,12 +101,17 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         source.image_source_name if isinstance(source, AnnotationOnlySource) else None
     )
     bronze_names = [name] if image_bronze_name is None else [name, image_bronze_name]
+    # The media build read the header of every image already, so silver reads none.
+    image_files_key = (
+        build_image_files_key(name) if isinstance(source, ImageSizeSource) else None
+    )
 
     @dg.asset(
         key=dg.AssetKey(["silver", name]),
         deps=[
             *(dg.AssetKey(["bronze", bronze_name]) for bronze_name in bronze_names),
             CONFIG_CLASSES_KEY,
+            *([] if image_files_key is None else [image_files_key]),
         ],
         group_name="silver",
         kinds={"silver", "parquet"},
@@ -138,12 +154,22 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         class_tables = read_built_class_tables(
             paths=lake.paths, build_id=classes_build_id
         )
+        image_files_build_id = (
+            None
+            if image_files_key is None
+            else read_upstream_build_id(context=context, key=image_files_key)
+        )
         # Bronze pins every file it names, so the manifests name the inputs.
         build_id = derive_build_id(
             [
                 code_version,
                 derive_class_slice_fingerprint(dataset=name, tables=class_tables),
                 *(bronze_path.read_text() for bronze_path in bronze_paths),
+                *(
+                    []
+                    if image_files_key is None
+                    else [f"{image_files_key.to_user_string()}={image_files_build_id}"]
+                ),
             ]
         )
         if reuse_whole_build(
@@ -162,6 +188,16 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         )
         class_by_source = select_class_by_source(
             dataset=name, source_class_map=class_tables["source_class_map"]
+        )
+        image_sizes = (
+            None
+            if image_files_build_id is None
+            else _open_media_image_sizes(
+                lake=lake,
+                image_source=name,
+                build_id=image_files_build_id,
+                copy_dir=bronze_dir,
+            )
         )
 
         # Counted by the writer as it streams, not read back off the Parquet. These
@@ -185,7 +221,10 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                     images=iter_with_progress(
                         items=normalizer.normalize_to_silver_images(
                             read_raw_images(
-                                source=source, bronze_dir=bronze_dir, split=split
+                                source=source,
+                                bronze_dir=bronze_dir,
+                                split=split,
+                                image_sizes=image_sizes,
                             )
                         ),
                         progress=ProgressLog(
@@ -237,6 +276,13 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 image_roots=image_roots,
                 splits=list(bronze.splits),
                 classes_build_id=classes_build_id,
+                image_files_build_id=image_files_build_id,
+                num_images_missing=None
+                if image_sizes is None
+                else image_sizes.num_missing,
+                num_images_unreadable=(
+                    None if image_sizes is None else image_sizes.num_unreadable
+                ),
             ),
         )
         return dg.MaterializeResult(
@@ -250,10 +296,37 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 dropped_box_reasons=dropped_box_reasons,
                 unmapped_source_classes=unmapped_source_classes,
                 unmapped_coverage_classes=unmapped_coverage_classes,
-            ),
+            )
+            | _build_image_size_metadata(image_sizes),
         )
 
     return _silver
+
+
+def _open_media_image_sizes(
+    *, lake: CvLakeResource, image_source: str, build_id: str, copy_dir: UPath
+) -> MediaImageSizeReader:
+    layer_dir = lake.paths.media_dir("image_files") / image_source
+    read_media_build(layer_dir=layer_dir, build_id=build_id, model=MediaManifest)
+    return MediaImageSizeReader(
+        copy_dir=copy_dir,
+        size_by_file_name=read_media_image_sizes(
+            store=lake.store,
+            build_dir=build_dir(layer_dir=layer_dir, build_id=build_id),
+        ),
+    )
+
+
+def _build_image_size_metadata(image_sizes: MediaImageSizeReader | None) -> dict:
+    if image_sizes is None:
+        return {}
+    # An image that the labels name but media lacks, or that Pillow cannot read, is
+    # left out of silver.
+    return {
+        "num_images_missing": image_sizes.num_missing,
+        "num_images_unreadable": image_sizes.num_unreadable,
+        "skipped_image_examples": image_sizes.examples,
+    }
 
 
 def find_box_problems(
@@ -494,12 +567,38 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
             },
         )
 
+    @dg.asset_check(
+        asset=key,
+        name="images_have_media_sizes",
+        description=(
+            "media/image_files gave a size for every image that the labels name. "
+            "Silver leaves out an image without a size."
+        ),
+    )
+    def _images_have_media_sizes(lake: CvLakeResource) -> dg.AssetCheckResult:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        num_missing = manifest.num_images_missing or 0
+        num_unreadable = manifest.num_images_unreadable or 0
+        return dg.AssetCheckResult(
+            passed=num_missing == 0 and num_unreadable == 0,
+            severity=dg.AssetCheckSeverity.WARN,
+            metadata={
+                "num_images_missing": num_missing,
+                "num_images_unreadable": num_unreadable,
+            },
+        )
+
     return [
         _boxes_are_valid,
         _coverage_is_valid,
         _absent_classes_have_no_box,
         _images_exist,
         _classes_are_mapped,
+        *(
+            [_images_have_media_sizes]
+            if isinstance(SOURCE_BY_NAME[name], ImageSizeSource)
+            else []
+        ),
     ]
 
 
