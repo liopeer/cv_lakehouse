@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_cv.export_fetch.fetch_release import (
@@ -113,6 +114,7 @@ def test_a_changed_release_file_fails_the_fetch(
 
     with pytest.raises(FetchError, match="is not the file that release 1 pins"):
         _fetch(store=store, out_dir=tmp_path / "out")
+    assert not (tmp_path / "out" / "annotations" / "train.json").exists()
 
 
 def test_the_command_prints_the_config(
@@ -122,12 +124,21 @@ def test_the_command_prints_the_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("CV_LAKEHOUSE_ROOT", str(store.root))
-    out_dir = tmp_path / "out"
+    out_dir = tmp_path.resolve() / "out"
+    monkeypatch.chdir(tmp_path)
 
-    code = main(["person_head", "--out", str(out_dir), "--print-config"])
+    code = main(["person_head", "--out", "out", "--print-config"])
 
     assert code == 0
-    printed = capsys.readouterr().out
-    assert f"annotations: {out_dir / 'annotations' / 'train.json'}" in printed
-    assert f"images: {out_dir / 'images'}" in printed
-    assert main(["person_head", "--out", str(out_dir), "--release", "2"]) == 1
+    data = yaml.safe_load(capsys.readouterr().out)["data"]
+    # The fields of COCOObjectDetectionDataArgs in lightly-train, which forbids others.
+    assert set(data) == {"format", "train", "val"}
+    assert data["format"] == "coco"
+    for split in ("train", "val"):
+        annotations = Path(data[split]["annotations"])
+        images = Path(data[split]["images"])
+        assert annotations == out_dir / "annotations" / f"{split}.json"
+        assert images.is_absolute()
+        for image in json.loads(annotations.read_bytes())["images"]:
+            assert (images / image["file_name"]).is_file()
+    assert main(["person_head", "--out", "out", "--release", "2"]) == 1

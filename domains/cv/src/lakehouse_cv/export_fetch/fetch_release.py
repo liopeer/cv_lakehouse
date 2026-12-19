@@ -19,12 +19,13 @@ import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from upath import UPath
 
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_cv.contract.manifests import RELEASE_MANIFEST, ExportReleaseManifest
+from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths, CvSettings
 from lakehouse_cv.transforms.export_coco import is_lake_relative
 from lakehouse_cv.transforms.export_release import (
@@ -36,6 +37,8 @@ from lakehouse_cv.transforms.gold_release import READ_CHUNK_SIZE
 ANNOTATIONS_DIR = "annotations"
 IMAGES_DIR = "images"
 PROBLEM_EXAMPLES = 5
+# lightly-train trains on these splits only, and rejects any other key in the block.
+TRAIN_CONFIG_SPLITS = (SplitRole.TRAIN, SplitRole.VAL)
 
 
 class FetchError(RuntimeError):
@@ -46,7 +49,7 @@ class FetchError(RuntimeError):
 class FetchedRelease:
     release: int
     out_dir: Path
-    splits: tuple[str, ...]
+    splits: tuple[SplitRole, ...]
     downloaded: int
     kept: int
 
@@ -88,6 +91,7 @@ def fetch_export_release(
         target = annotations_dir / pinned.path
         _download(source=release_dir / pinned.path, target=target)
         if target.stat().st_size != pinned.size or _hash_file(target) != pinned.sha256:
+            target.unlink()
             raise FetchError(
                 f"{release_dir / pinned.path} is not the file that release {number} "
                 "pins."
@@ -120,20 +124,32 @@ def fetch_export_release(
     return FetchedRelease(
         release=number,
         out_dir=out_dir,
-        splits=tuple(split.value for split in manifest.build.splits),
+        splits=tuple(manifest.build.splits),
         downloaded=downloaded,
         kept=len(images) - downloaded,
     )
 
 
 def render_train_config(fetched: FetchedRelease) -> str:
-    """Render the data block of a lightly-train config for the fetched release."""
-    lines = ["data:"]
-    for split in fetched.splits:
+    """Render the data block of a lightly-train COCO object detection config.
+
+    lightly-train joins `images` and each `file_name`. It resolves a relative `images`
+    against the directory of the annotations, so every path is absolute.
+    """
+    missing = [split for split in TRAIN_CONFIG_SPLITS if split not in fetched.splits]
+    if missing:
+        raise FetchError(
+            f"Release {fetched.release} has no split {missing}. A lightly-train config "
+            f"needs {[split.value for split in TRAIN_CONFIG_SPLITS]}."
+        )
+    out_dir = fetched.out_dir.resolve()
+    lines = ["data:", "  format: coco"]
+    for split in TRAIN_CONFIG_SPLITS:
+        annotations = out_dir / ANNOTATIONS_DIR / f"{split.value}.json"
         lines += [
-            f"  {split}:",
-            f"    annotations: {fetched.out_dir / ANNOTATIONS_DIR / f'{split}.json'}",
-            f"    images: {fetched.out_dir / IMAGES_DIR}",
+            f"  {split.value}:",
+            f"    annotations: {json.dumps(str(annotations))}",
+            f"    images: {json.dumps(str(out_dir / IMAGES_DIR))}",
         ]
     return "\n".join(lines) + "\n"
 
@@ -171,16 +187,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=arguments.workers,
             verify=arguments.verify,
         )
+        print(
+            f"Release {fetched.release} of {arguments.spec} is in {fetched.out_dir}: "
+            f"{fetched.downloaded} images downloaded, {fetched.kept} kept.",
+            file=sys.stderr,
+        )
+        if arguments.print_config:
+            print(render_train_config(fetched), end="")
     except FetchError as error:
         print(error, file=sys.stderr)
         return 1
-    print(
-        f"Release {fetched.release} of {arguments.spec} is in {fetched.out_dir}: "
-        f"{fetched.downloaded} images downloaded, {fetched.kept} kept.",
-        file=sys.stderr,
-    )
-    if arguments.print_config:
-        print(render_train_config(fetched), end="")
     return 0
 
 
@@ -191,12 +207,16 @@ def _list_release_images(
     for split in manifest.build.splits:
         document = json.loads((annotations_dir / f"{split.value}.json").read_bytes())
         for image in document["images"]:
-            if not is_lake_relative(image["file_name"]):
+            file_name = image["file_name"]
+            if (
+                not is_lake_relative(file_name)
+                or ".." in PurePosixPath(file_name).parts
+            ):
                 raise FetchError(
-                    f"The image {image['file_name']} is outside the lake. The fetch "
-                    "reads only images inside it."
+                    f"The image {file_name} is outside the lake. The fetch reads only "
+                    "images inside it."
                 )
-            found[image["file_name"]] = image["image_key"]
+            found[file_name] = image["image_key"]
     return [
         ReleaseImage(file_name=file_name, image_key=image_key)
         for file_name, image_key in sorted(found.items())

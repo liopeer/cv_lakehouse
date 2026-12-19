@@ -514,9 +514,11 @@ cv-lakehouse-fetch-release person_head --out /data/person_head --verify --print-
 - Each image goes to `<out>/images/<file_name>`. An image with the size of the lake
   copy stays.
 - `--verify` checks that the sha256 of each image is its image key.
-- `--print-config` prints the data block of a lightly-train config. Its image directory
-  is `<out>/images`.
+- `--print-config` prints the data block of a lightly-train COCO object detection
+  config, with the `train` and `val` splits. Its image directory is `<out>/images`.
 - Without a release number, the command takes the latest release.
+- `make sync` installs the command. The code location image does not install it, so run
+  `python -m lakehouse_cv.export_fetch.fetch_release` there.
 
 ### The gold API
 
