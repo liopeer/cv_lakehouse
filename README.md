@@ -148,9 +148,9 @@ Silver folds no edit of a curator. The edits and the reviews become their own
 annotation set, `silver/curated`, which feeds the merge in gold. See
 [ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
-- The columns `origin`, `is_class_corrected` and `is_geometry_corrected` stay until gold
-  merges `silver/curated`. They hold `source`, false and false.
-- `last_event` in `_silver.json` stays null.
+- The columns `origin`, `is_class_corrected` and `is_geometry_corrected` hold `source`,
+  false and false. A change of the columns rebuilds every set, so they stay. Gold copies
+  `origin` and drops the two flags.
 
 `silver/curated` folds the event files of every `studio/<group>_events`. Its tables are
 keyed by the image key, the sha256 of the image bytes:
@@ -166,7 +166,8 @@ keyed by the image key, the sha256 of the image bytes:
   replaces it, and takes over what it superseded.
 - An event with a synset outside `config/classes`, or a box without an area, is left
   out. The check `curated_events_are_valid` counts them, and warns.
-- Gold does not read `silver/curated` yet.
+- Every gold group reads `silver/curated`, on the image keys of the group. See
+  [Gold](#gold).
 
 ### Flagged boxes
 
@@ -429,12 +430,30 @@ rules, the trust and the image files. See
 - `image_path` is relative to the lake root, so gold names a pixel on any machine.
 - Gold copies no vector. The gold API serves the vectors of the media assets.
 
+Gold merges `silver/curated` into every group. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md) and
+[ADR 0034](docs/adr/0034-gold-merges-the-curated-set.md).
+
+- A curated box always wins. Its `origin` is `curated`, and its resolution `curated`.
+- A box that a curated box supersedes leaves, and keeps a vote on the class. A box that
+  a curator deleted leaves with no vote.
+- A review joins the coverage as `exhaustive` for each class that the curator saw. A
+  box of that class that the review did not confirm is `contested`.
+- A confirmed box gets a member `curated` with its own box id. A confirmation of a box
+  that gold lacks gives the finding `review_box_missing`.
+- An image with a curated row always goes through the merge, also when one set holds it.
+- `_gold.json` names the last event of the group in `last_event`. The sync of
+  LightlyStudio keeps a box with a later edit.
+
 | File | Rows |
 | --- | --- |
 | `images.parquet` | one per image: its role, its silver copies in `source_roles`, its file and licence |
 | `boxes.parquet` | one per merged box, with its members and its resolution |
 | `coverage.parquet` | one per image and class that a set claims exhaustive, absent or partial |
 | `findings.parquet` | one per finding to check, such as a contested box |
+
+A new build of `silver/curated` rebuilds every gold group, as its build id holds the
+events of every group.
 
 ```bash
 build=$(jq -r .build_id "$CV_LAKEHOUSE_ROOT/gold/coco/_gold.json")
@@ -691,18 +710,17 @@ Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
 writes gold into it through the gold API on every run. Its start page lists every
 dataset. A curator's edit stays until gold holds it.
 
-Each gold group is one dataset, `gold.<group>`, with the labels of `config/studio`. No
-corrections asset reads the edits of these datasets yet, so every edit there stays in
-LightlyStudio. The loop below holds for the datasets of the silver sets from before the
-groups, which the sync no longer writes.
+Each gold group is one dataset, `gold.<group>`, with the labels of `config/studio`.
+`studio/<group>_events` fetches the events of `gold.<group>`, which covers every shard
+of the group. The events of the datasets from before the groups are not fetched.
 
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
 2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
-3. The next sync writes gold. The edited boxes stay as the curator left them.
-
-Until gold merges `silver/curated`, no edit reaches gold or a release.
+3. Materialize `silver/curated` and the gold groups.
+4. The next sync writes gold. A box with an edit after `last_event` stays as the curator
+   left it.
 
 ## Bronze
 

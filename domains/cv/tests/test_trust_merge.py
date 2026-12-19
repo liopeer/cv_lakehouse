@@ -15,8 +15,8 @@ from lakehouse_cv.contract.deployment_settings import TrustSettings
 from lakehouse_cv.contract.merge_vocabulary import BoxResolution, FindingCheck
 from lakehouse_cv.transforms.trust_merge import (
     ImageMerge,
-    MergeBox,
     MappedCoverage,
+    MergeBox,
     TrustPolicy,
     merge_image,
 )
