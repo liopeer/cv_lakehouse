@@ -47,7 +47,11 @@ def build_eval_release_asset() -> dg.AssetsDefinition:
             "of corrections is done."
         ),
         metadata=build_table_schema_metadata(
-            [table for table in GOLD_GROUP_TABLES if table.name != "findings"]
+            [
+                table
+                for table in GOLD_GROUP_TABLES
+                if table.name not in ("findings", "work_queue")
+            ]
         ),
         # A gold with the eval rows of the last release skips the step. See ADR 0017.
         output_required=False,

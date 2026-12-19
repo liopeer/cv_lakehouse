@@ -66,8 +66,9 @@ engines on the first start. See [triton/README.md](triton/README.md).
 | Layer | What it is | How it materializes |
 | --- | --- | --- |
 | bronze | the raw dataset, complete, as published, pinned | download it, or link a complete copy |
-| silver | one dataset, normalised | two Parquet files per split, on WordNet synsets, and two of vectors |
+| silver | one annotation set, normalised | three Parquet files per split, on WordNet synsets |
 | gold | the sets on the same pixels, merged by trust | four Parquet files per pixel group, keyed by the sha256 of each image |
+| exports | gold sampled for an export spec, on its target classes | one COCO JSON file per split |
 
 Bronze pins every file that a dataset publishes, in the layout of a manual download. It
 downloads the files or links a complete copy, and verifies each file against its size
@@ -75,21 +76,12 @@ and checksum. See [Bronze](#bronze) below. Silver keeps
 every box on the synset of its category. A consumer picks the classes it wants, so a new
 class costs a silver rebuild, not a download. A silver rebuild reads no network.
 
-Gold merges the sets of each pixel group. See [Gold](#gold) below.
-
-The plan changes this model. [ADR 0021](docs/adr/0021-the-layers-hold-annotations.md)
-gives each layer one job:
-
-| Layer | Job |
-| --- | --- |
-| bronze | Pin the raw annotations of a publisher. |
-| silver | Normalise one annotation set. Never read another set. |
-| gold | Merge every annotation set on the same pixels. |
-| exports | Sample gold for an export spec, with its target classes. |
+Gold merges the sets of each pixel group. See [Gold](#gold) below. Silver never reads
+another set. See [ADR 0021](docs/adr/0021-the-layers-hold-annotations.md).
 
 The groups `config` and `media` sit beside the layers. `config` holds the classes, the
 coverage rules, the trust and the export specs. `media` holds the image hashes and the
-vectors. The class tables are in `config` today, and the vectors are still in silver.
+vectors. The plan moves the last vectors out of silver. See [Embeddings](#embeddings).
 
 ### Why silver is Parquet
 
@@ -112,8 +104,8 @@ A run writes a new build under `builds/`, checks every box, and only then replac
 `_silver.json`, which names the build. A run that fails leaves the last good build in
 place. Silver keeps the current build and the one before it.
 
-The id of a build digests the code version and the inputs: bronze and the classes
-for silver, the silver build for the embeddings, and the silver builds for gold. A run
+The id of a build digests the code version and the inputs: bronze, the classes and
+the image files of [Media](#media) for silver, the silver build for the embeddings, and the silver builds for gold. A run
 on the same inputs writes nothing. Each asset reports its build id to Dagster as its
 data version, and the asset downstream reads that build by its id. See
 [ADR 0015](docs/adr/0015-every-asset-is-a-pure-function.md).
@@ -142,7 +134,7 @@ LightlyStudio cannot display these yet: its `CreateObjectDetection` carries a cl
 a confidence and a box, and its public `Annotation` exposes no metadata. They are there
 for a query and for training.
 
-### Corrections in silver
+### The curated set
 
 Silver folds no edit of a curator. The edits and the reviews become their own
 annotation set, `silver/curated`, which feeds the merge in gold. See
@@ -159,11 +151,13 @@ keyed by the image key, the sha256 of the image bytes:
 | --- | --- |
 | `boxes` | a box that a curator edited or drew, under the id `md5(curated/<chain>/<LightlyStudio id>)` |
 | `supersessions` | a box of another set that a curated box or a tombstone replaces |
-| `coverage` | a class that a curator saw on a reviewed image, with the status `exhaustive` |
+| `coverage` | a class that the dataset shows, on a reviewed image, with the status `exhaustive` |
 | `confirmations` | a box that was on a reviewed image |
 
 - The last event of a LightlyStudio box wins. An event that supersedes a curated box
   replaces it, and takes over what it superseded.
+- The last review of an image in a chain wins. A review that the curator took back
+  gives nothing.
 - An event with a synset outside `config/classes`, or a box without an area, is left
   out. The check `curated_events_are_valid` counts them, and warns.
 - Every gold group reads `silver/curated`, on the image keys of the group. See
@@ -249,6 +243,11 @@ the rows, so a later run reads only a new file. Every run lists the files again.
 that is gone, or whose size changed, fails the run. A file that Pillow cannot read gets
 an error in `media/images`, and no vector.
 
+Open Images, WIDER FACE and PP4AV publish no image size. Their silver takes the width
+and the height from `media/image_files/<source>`, and reads no image file. Materialize
+the media asset first. The check `images_have_media_sizes` warns on a file without a
+size. See [ADR 0037](docs/adr/0037-silver-takes-image-sizes-from-media.md).
+
 The width and the height are as stored. The lake does not apply the EXIF orientation.
 The pHash is the DCT of the 32x32 grey image, 64 bits.
 
@@ -298,8 +297,8 @@ A `part_of` edge names a part box that lies inside a parent box. The edges:
 | `wheel.n.01` | `bicycle.n.01` |
 
 An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
-`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
-asset reads the edges yet. A later change checks the parts in gold.
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. Gold
+checks the parts, with the findings `part_outside_parent` and `parent_without_part`.
 
 The asset `config/classes` fails when an edge names a name that is not a class. It
 also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
@@ -400,8 +399,8 @@ them can enforce its own licence rule.
 ### Gold
 
 The assets `gold/<group>` merge the sets of each pixel group by trust. A consumer
-reads gold and no silver. Gold is a pure function of silver, the classes, the coverage
-rules, the trust and the image files. See
+reads gold and no silver. Gold is a pure function of silver, the curated set, the
+classes, the coverage rules, the trust and the image files. See
 [ADR 0026](docs/adr/0026-gold-is-the-trust-merge.md).
 
 | Group | Sets |
@@ -417,8 +416,8 @@ rules, the trust and the image files. See
   merge: the boxes of the sets match by IoU, and the most trusted member gives the
   geometry. No box moves, and no box drops because another set lacks it.
 - A box keeps its synset. The exports collapse the synsets to their targets.
-- `members` lists the silver boxes of a merged box, and `contested` marks a box that a
-  more trusted set does not confirm.
+- `members` lists the silver and curated boxes of a merged box, and `contested` marks a
+  box that a more trusted set does not confirm.
 - A box takes a finer class of a member only when its crop vector agrees. The finer
   class passes at a cosine of at most `embedding_uplift_margin` below the coarse class.
   A failed candidate writes the finding `uplift_rejected_by_embedding`. See
@@ -437,7 +436,7 @@ Gold merges `silver/curated` into every group. See
 - A curated box always wins. Its `origin` is `curated`, and its resolution `curated`.
 - A box that a curated box supersedes leaves, and keeps a vote on the class. A box that
   a curator deleted leaves with no vote.
-- A review joins the coverage as `exhaustive` for each class that the curator saw. A
+- A review joins the coverage as `exhaustive` for each class that its dataset shows. A
   box of that class that the review did not confirm is `contested`.
 - A confirmed box gets a member `curated` with its own box id. A confirmation of a box
   that gold lacks gives the finding `review_box_missing`.
@@ -451,6 +450,19 @@ Gold merges `silver/curated` into every group. See
 | `boxes.parquet` | one per merged box, with its members and its resolution |
 | `coverage.parquet` | one per image and class that a set claims exhaustive, absent or partial |
 | `findings.parquet` | one per finding to check, such as a contested box |
+| `work_queue.parquet` | one per image with a finding, in the order to review them |
+
+The work queue puts a test image first, then a val image, then a train image. Within a
+role, an image with more findings comes first. `priority` is the place in the queue,
+from 1. `wanted_classes` names the classes that a curator boxes or checks:
+
+| Check | Wanted class |
+| --- | --- |
+| `parent_without_part` | the part, such as the face in a head box |
+| `part_outside_parent` | the classes of the parent boxes on the image |
+| `contested` | the class of the contested box |
+| `review_box_missing` | the classes that the curator reviewed on the image |
+| any other check | none |
 
 A new build of `silver/curated` rebuilds every gold group, as its build id holds the
 events of every group. If `silver/curated` has no build, gold merges no curated row.
@@ -567,6 +579,7 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 | `/v1/boxes` | one per box |
 | `/v1/embeddings` | `image_key` and the MobileCLIP vector of the image |
 | `/v1/crop_embeddings` | `box_id` and the MobileCLIP vector of the box crop |
+| `/v1/work_queue` | one per image with a finding, by `priority`. Needs one `group`. Takes `check`, `limit`, `after` |
 
 | Parameter | Selects |
 | --- | --- |
@@ -600,6 +613,10 @@ the order of their key: `image_key` for the images, `box_id` for the boxes. A fu
 carries `next_after`, and the next request sends it as `after`. A page of vectors can
 hold fewer rows than `limit` and still carry it, as a key can lack a vector. Read until
 a page has no `next_after`.
+
+`/v1/work_queue` serves the draft of one group, and takes no other image parameter.
+`check` selects the images with a finding of one of these checks. Its `next_after` is
+the `priority` of the last row.
 
 The answer is JSON. With `Accept: application/vnd.apache.arrow.stream` it is an Arrow
 IPC stream in the gold schema, and the cursor is in the `X-Next-After` header.
@@ -695,6 +712,10 @@ $CV_LAKEHOUSE_ROOT/
   config/class_embeddings/
     _class_embeddings.json           the current build, and the build of the classes
     builds/<id>/class_embeddings.parquet  one text vector per class and prompt
+  config/<trust|studio>/
+    _settings.json                   the current build
+    builds/<sha256>/settings.json    the canonical content of the settings file
+  config/export_specs/<spec>/        the same, for one export spec
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   studio/<group>_events/         the edits and reviews of the curators of one gold group
@@ -730,7 +751,12 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/boxes.parquet        one row per merged box
     builds/<id>/coverage.parquet     one row per image and claimed class
     builds/<id>/findings.parquet     one row per finding of the merge
+    builds/<id>/work_queue.parquet   one row per image with a finding, by priority
   gold/releases/<number>/<group>/    the frozen val and test rows of one release
+  exports/<spec>/
+    _export.json                     the current build
+    builds/<id>/<split>.json         one COCO JSON file per split
+    releases/rNNNN/                  one numbered release, with `_release.json` and `diff.json`
 ```
 
 Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
@@ -738,16 +764,33 @@ Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
 ## Curating gold in LightlyStudio
 
 [studio/](studio/README.md) holds a LightlyStudio server on Postgres, and a sync that
-writes gold into it through the gold API on every run. Its start page lists every
-dataset. A curator's edit stays until gold holds it.
+writes gold and the silver sets into it through the gold API on every run. Its start
+page lists every dataset. An edit in a gold dataset stays until gold holds it.
 
-Each gold group is one dataset, `gold.<group>`, with the labels of `config/studio`.
+| Dataset | Shows | Edits |
+| --- | --- | --- |
+| `gold.<group>` | the gold boxes of a group, on the labels of `config/studio` | reach gold through `silver/curated` |
+| `<set>_READONLY` | every box of one silver set, on the classes of the set | the next sync erases them |
+
 `studio/<group>_events` fetches the events of `gold.<group>`, which covers every shard
-of the group. The events of the datasets from before the groups are not fetched.
+of the group. The events of the datasets from before the groups are not fetched. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md),
+[ADR 0034](docs/adr/0034-gold-merges-the-curated-set.md) and
+[ADR 0035](docs/adr/0035-lightlystudio-shows-silver-read-only.md).
+
+A curator edits a box, or reviews an image:
+
+- An edited box replaces the members of its gold box. A drawn box replaces nothing. A
+  deleted box removes its members from gold.
+- The tag `lakehouse/reviewed` on an image says that the image holds every box of the
+  classes that the dataset shows. Gold then claims those classes `exhaustive` there,
+  confirms every box on the image, and contests a box that appears later. Removing the
+  tag takes the review back.
+- A label that is no synset is lost. A gold dataset shows synsets only.
 
 The loop, each step by hand:
 
-1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
+1. A curator relabels, moves, deletes or draws boxes, or tags an image as reviewed.
 2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
 3. Materialize `silver/curated` and the gold groups.
 4. The next sync writes gold. A box with an edit after `last_event` stays as the curator
@@ -809,19 +852,22 @@ so gold keeps it, because it is still text in the picture.
 COCO-WholeBody gives a face box only where `face_valid` is set. A face under about 10 px
 has no box, and neither has some larger face.
 
-### Corrections
+### Studio events
 
-A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit.
-The export of [studio/](studio/README.md) publishes the logged edits of a dataset as
-event files. The asset `studio/<group>_events` fetches the files of one gold group. See
+A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit
+and every review. The export of [studio/](studio/README.md) publishes them as event
+files. The asset `studio/<group>_events` pins the files of one gold group, as bronze
+pins a publisher (ADR 0022). See
 [ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 ```
 
-- An event file is one Parquet file that never changes. It holds one row per edited
-  box: the box as LightlyStudio held it, or a tombstone. Schema version 2 adds reviews.
+- An event file is one Parquet file that never changes. In schema version 2 it holds
+  one row per edited box, as LightlyStudio held it or as a tombstone, and one row per
+  reviewed image. A box row names the lake box ids it supersedes. A file of version 1
+  holds boxes only, and the lake still reads it.
 - The asset verifies the size, the checksum and the schema version of a file, and pins
   them in `_events.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
@@ -894,10 +940,12 @@ packages/lakehouse_core/src/lakehouse_core/
   table_spec.py        the name, layer, schema and key of a table
   fingerprints.py      the digest behind the code versions
 domains/cv/src/lakehouse_cv/
+  config/            the decision CSV files of the classes and the coverage rules
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
   sources/           one module per dataset, the registry, and the studio events export
   transforms/        normalise, embed, write silver, build gold
-  gold_api/          the HTTP API over gold
+  gold_api/          the HTTP API over gold and the silver views
+  export_fetch/      the command that fetches an export release
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_
 dev/settings/        the example of the deployment settings, for the tests and make dev
