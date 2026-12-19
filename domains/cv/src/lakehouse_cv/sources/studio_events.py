@@ -81,6 +81,19 @@ def read_event_listing(
     return listing
 
 
+def read_export_dataset_names(
+    *, client: httpx.Client, export_url: str
+) -> list[str] | None:
+    """Return the export datasets that the sync planned, or None for an export that
+    lists no datasets.
+    """
+    response = client.get(f"{export_url.rstrip('/')}/v1/datasets")
+    if response.status_code == httpx.codes.NOT_FOUND:
+        return None
+    response.raise_for_status()
+    return sorted(response.json()["exports"])
+
+
 def fetch_new_event_files(
     *,
     client: httpx.Client,

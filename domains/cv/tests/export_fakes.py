@@ -84,6 +84,16 @@ class FakeExportServer:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/v1/datasets":
+            return httpx.Response(
+                status_code=200,
+                json={
+                    "gold": sorted(name for name in self.listings if "." in name),
+                    "exports": sorted(
+                        name for name in self.listings if name.endswith("_EXPORT")
+                    ),
+                },
+            )
         if path.endswith("/events"):
             dataset = path.split("/")[3]
             return httpx.Response(

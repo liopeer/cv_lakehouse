@@ -25,7 +25,11 @@ from lakehouse_cv.defs import curated as curated_defs
 from lakehouse_cv.defs import studio_events as studio_events_defs
 from lakehouse_cv.defs.media import build_image_files_asset
 from lakehouse_cv.defs.resources import CvLakeResource
-from lakehouse_cv.defs.studio_events import build_studio_events_asset
+from lakehouse_cv.defs.studio_events import (
+    EXPORT_EVENTS_KEY,
+    build_studio_events_asset,
+    studio_export_events,
+)
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES
 from tests.export_fakes import EXPORT_URL, FakeExportServer
 from tests.lake_runs import materialize_assets, materialize_inputs, run_assets
@@ -97,7 +101,10 @@ def curated_lake(
 def _build_curated(lake: CvLakeResource) -> dg.ExecuteInProcessResult:
     materialize_assets(
         lake=lake,
-        assets=[build_studio_events_asset(group) for group in curated_defs.GROUPS],
+        assets=[
+            *(build_studio_events_asset(group) for group in curated_defs.GROUPS),
+            studio_export_events,
+        ],
     )
     return run_assets(
         lake=lake,
@@ -139,7 +146,7 @@ def test_an_export_without_events_builds_empty_tables(
     manifest = _read_manifest(curated_lake)
     assert manifest.last_events == {}
     assert manifest.image_files_builds == {}
-    assert set(manifest.event_builds) == set(curated_defs.GROUPS)
+    assert set(manifest.event_builds) == {*curated_defs.GROUPS, "export_events"}
     (evaluation,) = result.get_asset_check_evaluations()
     assert evaluation.passed
 
@@ -253,4 +260,66 @@ def test_silver_curated_depends_on_every_group_and_the_classes() -> None:
     keys = curated_defs.silver_curated.dependency_keys
     for group in curated_defs.GROUPS:
         assert dg.AssetKey(["studio", f"{group}_events"]) in keys
+    assert EXPORT_EVENTS_KEY in keys
     assert dg.AssetKey(["config", "classes"]) in keys
+
+
+EXPORT_EDIT = {
+    **EDIT,
+    "dataset": "person_head_EXPORT",
+    "box_id": "ls-export-1",
+    "label_name": "person",
+    "class_name": "person.n.01",
+    "x": 50.0,
+}
+
+
+def test_an_edit_in_an_export_dataset_lands_in_the_tables(
+    curated_lake: CvLakeResource, export_server: FakeExportServer
+) -> None:
+    export_server.publish(
+        dataset="person_head_EXPORT", rows=[EXPORT_EDIT], schema_version=2
+    )
+
+    _build_curated(curated_lake)
+
+    (box,) = _read_table(curated_lake, "boxes")
+    assert box["box_id"] == derive_curated_box_id(
+        chain_id=export_server.chain_id, studio_box_id="ls-export-1"
+    )
+    assert (box["studio_dataset"], box["source_class"], box["x"]) == (
+        "person_head_EXPORT",
+        "person",
+        50.0,
+    )
+    manifest = _read_manifest(curated_lake)
+    assert manifest.last_events["person_head_EXPORT"].chain_id == export_server.chain_id
+    assert manifest.event_builds["export_events"] != "none"
+
+
+def test_the_later_edit_in_the_log_wins_across_gold_and_export(
+    curated_lake: CvLakeResource, export_server: FakeExportServer
+) -> None:
+    # Both edits supersede g1. The export edit comes first in the log, and the gold
+    # edit later, although the gold group folds first by name.
+    export_server.publish(
+        dataset="person_head_EXPORT",
+        rows=[{**EXPORT_EDIT, "log_sequence": 3}],
+        schema_version=2,
+    )
+    export_server.publish(
+        dataset="gold.coco", rows=[{**EDIT, "log_sequence": 5}], schema_version=2
+    )
+
+    _build_curated(curated_lake)
+
+    (box,) = _read_table(curated_lake, "boxes")
+    assert box["box_id"] == derive_curated_box_id(
+        chain_id=export_server.chain_id, studio_box_id="ls-1"
+    )
+    assert {
+        row["superseded_box_id"] for row in _read_table(curated_lake, "supersessions")
+    } == {
+        "g1",
+        "g2",
+    }
