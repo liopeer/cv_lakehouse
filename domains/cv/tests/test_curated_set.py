@@ -190,6 +190,36 @@ def test_an_edit_of_a_curated_box_replaces_it_and_keeps_its_members() -> None:
     assert {row.box_id for row in curated.supersessions} == {box.box_id}
 
 
+def test_a_tombstone_of_a_curated_box_keeps_its_members() -> None:
+    first = _curated_id("g1")
+    curated = _fold(
+        (CHAIN, [_box("g1", supersedes=["g1", "m2"])]),
+        (CHAIN, [_box(first, supersedes=[first], is_deleted=True)]),
+    )
+
+    assert curated.boxes == ()
+    assert {(row.box_id, row.superseded_box_id) for row in curated.supersessions} == {
+        (None, "g1"),
+        (None, "m2"),
+    }
+
+
+def test_an_edit_of_another_box_with_the_same_member_replaces_the_curated_box() -> None:
+    curated = _fold(
+        (CHAIN, [_box("g1", supersedes=["g1", "m2"])]),
+        (CHAIN, [_box("g3", supersedes=["g3", "m2"], class_name="man.n.01")]),
+    )
+
+    (box,) = curated.boxes
+    assert box.box_id == _curated_id("g3")
+    assert {row.superseded_box_id for row in curated.supersessions} == {
+        "g1",
+        "g3",
+        "m2",
+    }
+    assert {row.box_id for row in curated.supersessions} == {box.box_id}
+
+
 def test_an_edit_of_the_same_member_in_another_chain_replaces_the_curated_box() -> None:
     curated = _fold(
         (CHAIN, [_box("g1", supersedes=["g1", "m2"])]),
