@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Build the reference tables from WordNet, the source categories and the decisions.
+"""Build the class tables from WordNet, the source categories and the decisions.
 
-The decisions are CSV files in `lakehouse_cv/reference/`. They map each category of a
+The decisions are CSV files in `lakehouse_cv/config/`. They map each category of a
 source that names no synset, add the classes that WordNet lacks, and name the part_of
 edges and the target classes. Everything else comes from WordNet and from bronze.
 """
@@ -20,11 +20,11 @@ from typing import Self
 
 import pyarrow as pa
 
-from lakehouse_cv.contract.reference_tables import (
+from lakehouse_cv.contract.config_tables import (
     CLASS_EDGE_SCHEMA,
     CLASS_SCHEMA,
+    CLASS_TABLES,
     FALLBACK_CLASS_NAME,
-    REFERENCE_TABLES,
     SOURCE_CLASS_MAP_SCHEMA,
     ClassOrigin,
     ClassRelation,
@@ -32,7 +32,7 @@ from lakehouse_cv.contract.reference_tables import (
 )
 from lakehouse_cv.sources.wordnet import NounSynset
 
-REFERENCE_CSV_DIR = Path(__file__).resolve().parent.parent / "reference"
+CONFIG_CSV_DIR = Path(__file__).resolve().parent.parent / "config"
 
 DECISION_COLUMNS: dict[str, tuple[str, ...]] = {
     "source_class_map": ("dataset", "source_class", "class_name", "mapped_by"),
@@ -83,7 +83,7 @@ def _read_csv_rows(*, path: Path, columns: tuple[str, ...]) -> list[CsvRow]:
         return list(reader)
 
 
-def build_reference_tables(
+def build_class_tables(
     *,
     wordnet: Mapping[str, NounSynset],
     decisions: ClassDecisions,
@@ -220,7 +220,7 @@ def _map_groups(
     ]
 
 
-def find_reference_problems(
+def find_class_problems(
     *,
     tables: Mapping[str, pa.Table],
     decisions: ClassDecisions,
@@ -231,7 +231,7 @@ def find_reference_problems(
     source_map = tables["source_class_map"].to_pylist()
     class_names = {row["class_name"] for row in classes}
     problems: list[str] = []
-    for table in REFERENCE_TABLES:
+    for table in CLASS_TABLES:
         keys = Counter(
             tuple(row[column] for column in table.key)
             for row in tables[table.name].to_pylist()
