@@ -30,6 +30,7 @@ from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.gold_tables import (
     GOLD_CROP_EMBEDDING_SCHEMA,
     GOLD_EMBEDDING_SCHEMA,
+    GOLD_WORK_QUEUE_SCHEMA,
     GROUP_BOX_SCHEMA,
     GROUP_IMAGE_SCHEMA,
     gold_group_table_file,
@@ -44,7 +45,12 @@ from lakehouse_cv.contract.manifests import (
 from lakehouse_cv.contract.media_tables import CROP_SQL, vectors_file
 from lakehouse_cv.contract.pixel_groups import PixelGroup
 from lakehouse_cv.contract.split_roles import SplitRole
-from lakehouse_cv.gold_api.row_filters import BoxFilter, ImageFilter, ImageSelection
+from lakehouse_cv.gold_api.row_filters import (
+    BoxFilter,
+    ImageFilter,
+    ImageSelection,
+    WorkQueueFilter,
+)
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
 from lakehouse_cv.transforms.gold_release import release_group_dir
@@ -427,3 +433,45 @@ def list_box_classes(
                 parameters={"files": files},
             ).fetchall()
         ]
+
+
+def read_work_queue_page(
+    *,
+    store: LakeStore,
+    paths: CvLakePaths,
+    manifest: GoldGroupManifest,
+    row_filter: WorkQueueFilter,
+) -> GoldPage | None:
+    """Read at most `row_filter.limit` rows of the work queue, by priority.
+
+    Return None for a build that has no work queue, as it is older than the queue.
+    """
+    path = gold_group_table_file(
+        build_dir=paths.gold_group_build_dir(
+            group=manifest.group, build_id=manifest.build_id
+        ),
+        table="work_queue",
+    )
+    if not path.exists():
+        return None
+    conditions = []
+    parameters: dict[str, object] = {"path": str(path), "limit": row_filter.limit}
+    if row_filter.check:
+        conditions.append("list_has_any(checks, $checks)")
+        parameters["checks"] = [check.value for check in row_filter.check]
+    if row_filter.after is not None:
+        conditions.append("priority > $after")
+        parameters["after"] = row_filter.after
+    columns = ", ".join(GOLD_WORK_QUEUE_SCHEMA.names)
+    query = f"""
+    select {columns} from read_parquet($path) {_join_conditions(conditions)}
+    order by priority limit $limit
+    """
+    with store.duckdb() as connection:
+        rows = connection.execute(query=query, parameters=parameters).to_arrow_table()
+    next_after = (
+        str(rows.column("priority")[-1].as_py())
+        if rows.num_rows == row_filter.limit
+        else None
+    )
+    return GoldPage(rows=rows.cast(GOLD_WORK_QUEUE_SCHEMA), next_after=next_after)

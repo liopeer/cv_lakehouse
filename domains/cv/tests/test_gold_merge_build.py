@@ -14,6 +14,7 @@ import pytest
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.gold_tables import (
+    GOLD_WORK_QUEUE_SCHEMA,
     GROUP_BOX_SCHEMA,
     GROUP_COVERAGE_SCHEMA,
     GROUP_FINDING_SCHEMA,
@@ -107,6 +108,7 @@ def test_gold_writes_its_schema_sorted(store: LakeStore) -> None:
         ("boxes", GROUP_BOX_SCHEMA),
         ("coverage", GROUP_COVERAGE_SCHEMA),
         ("findings", GROUP_FINDING_SCHEMA),
+        ("work_queue", GOLD_WORK_QUEUE_SCHEMA),
     ):
         path = gold_group_table_file(build_dir=build_dir, table=table)
         assert pq.read_schema(str(path)) == schema
@@ -193,6 +195,46 @@ def test_gold_reports_the_findings_of_the_merge(store: LakeStore) -> None:
         derive_fixture_key("duplicate"),
         None,
     ) in findings
+
+
+def test_the_work_queue_names_the_classes_that_a_curator_boxes(
+    store: LakeStore,
+) -> None:
+    build = _build(store=store, inputs=write_group_lake(store=store))
+
+    queue = {row["image_key"]: row for row in _read(store, build, "work_queue")}
+    parts = queue[derive_fixture_key("parts")]
+    assert parts["checks"] == [
+        FindingCheck.PARENT_WITHOUT_PART.value,
+        FindingCheck.PART_OUTSIDE_PARENT.value,
+    ]
+    assert parts["box_ids"] == ["p-face", "p-head"]
+    # The face wants a head around it, and the head wants a face inside it.
+    assert parts["wanted_classes"] == ["face.n.01", "head.n.01"]
+    contested = queue[derive_fixture_key("04")]
+    assert FindingCheck.CONTESTED.value in contested["checks"]
+    assert "person.n.01" in contested["wanted_classes"]
+    resized = queue[derive_fixture_key("resized")]
+    assert resized["wanted_classes"] == []
+
+
+def test_the_work_queue_puts_val_first_and_more_findings_first(
+    store: LakeStore,
+) -> None:
+    build = _build(store=store, inputs=write_group_lake(store=store))
+
+    queue = _read(store, build, "work_queue")
+    findings = _read(store, build, "findings")
+    assert [row["priority"] for row in queue] == list(range(1, len(queue) + 1))
+    assert {row["image_key"] for row in queue} == {row["image_key"] for row in findings}
+    assert sum(row["finding_count"] for row in queue) == len(findings)
+    order = [
+        (row["role"] != "val", -row["finding_count"], row["image_key"]) for row in queue
+    ]
+    assert order == sorted(order)
+    assert queue[0]["image_key"] == derive_fixture_key("duplicate")
+    assert build.counts is not None
+    assert build.counts.num_queued_images == len(queue)
 
 
 def test_gold_coverage_is_the_union_of_the_claims_and_the_rules(

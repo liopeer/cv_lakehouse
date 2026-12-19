@@ -346,3 +346,61 @@ def test_a_count_of_eval_rows_names_a_release(client: TestClient) -> None:
     assert client.get("/v1/images/count").status_code == 400
     response = client.get("/v1/images/count", params={"role": "train"})
     assert response.status_code == 200
+
+
+def _read_work_queue(client: TestClient, **params: object) -> list[dict]:
+    rows: list[dict] = []
+    after: str | None = None
+    while True:
+        page_params = {"group": "coco", **params}
+        if after is not None:
+            page_params["after"] = after
+        response = client.get(url="/v1/work_queue", params=page_params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        rows.extend(body["rows"])
+        after = body["next_after"]
+        if after is None:
+            return rows
+
+
+def test_paging_returns_the_work_queue_in_its_order(client: TestClient) -> None:
+    whole = _read_work_queue(client)
+    paged = _read_work_queue(client, limit=2)
+
+    assert paged == whole
+    assert [row["priority"] for row in whole] == list(range(1, len(whole) + 1))
+
+
+def test_the_work_queue_filters_by_check(client: TestClient) -> None:
+    rows = _read_work_queue(client, check=["contested", "duplicate_file"])
+
+    keys = {row["image_key"] for row in rows}
+    assert all({"contested", "duplicate_file"} & set(row["checks"]) for row in rows)
+    assert derive_fixture_key("duplicate") in keys
+    assert derive_fixture_key("parts") not in keys
+
+
+def test_the_work_queue_needs_a_known_group(client: TestClient) -> None:
+    assert client.get(url="/v1/work_queue").status_code == 422
+    unknown = client.get(url="/v1/work_queue", params={"group": "nope"})
+    assert unknown.status_code == 404
+    bad_check = client.get(url="/v1/work_queue", params={"group": "coco", "check": "x"})
+    assert bad_check.status_code == 422
+
+
+def test_an_old_gold_build_has_no_work_queue(
+    client: TestClient, lake: CvLakeResource
+) -> None:
+    manifest = read_gold_group_manifest(paths=lake.paths, group="coco")
+    assert manifest is not None
+    gold_group_table_file(
+        build_dir=lake.paths.gold_group_build_dir(
+            group="coco", build_id=manifest.build_id
+        ),
+        table="work_queue",
+    ).unlink()
+
+    response = client.get(url="/v1/work_queue", params={"group": "coco"})
+
+    assert response.status_code == 409

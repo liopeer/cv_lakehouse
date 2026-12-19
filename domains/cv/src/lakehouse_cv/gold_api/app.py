@@ -39,12 +39,14 @@ from lakehouse_cv.gold_api.gold_queries import (
     map_classes_to_nearest,
     read_gold_catalog,
     read_gold_page,
+    read_work_queue_page,
 )
 from lakehouse_cv.gold_api.row_filters import (
     DRAFT_RELEASE,
     BoxFilter,
     ImageFilter,
     ImageSelection,
+    WorkQueueFilter,
 )
 from lakehouse_cv.settings import CvLakePaths, CvSettings
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
@@ -286,6 +288,31 @@ def create_app(store: LakeStore) -> FastAPI:
     ) -> Response:
         return respond_with_rows(
             table=GoldTable.CROP_EMBEDDINGS, row_filter=row_filter, accept=accept
+        )
+
+    @app.get("/v1/work_queue")
+    def list_work_queue(
+        row_filter: Annotated[WorkQueueFilter, Query()],
+        accept: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        manifest = read_catalog().get(row_filter.group)
+        if manifest is None:
+            raise HTTPException(
+                status_code=404, detail=f"Gold has no group {row_filter.group}."
+            )
+        page = read_work_queue_page(
+            store=store, paths=paths, manifest=manifest, row_filter=row_filter
+        )
+        if page is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The current build of gold/{row_filter.group} has no work queue. "
+                    "Materialize the group again."
+                ),
+            )
+        return build_rows_response(
+            rows=page.rows, next_after=page.next_after, accept=accept
         )
 
     return app

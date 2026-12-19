@@ -42,6 +42,7 @@ from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.deployment_settings import TrustSettings
 from lakehouse_cv.contract.gold_tables import (
     FLAG_COLUMNS,
+    GOLD_WORK_QUEUE_SCHEMA,
     GROUP_BOX_SCHEMA,
     GROUP_COVERAGE_SCHEMA,
     GROUP_FINDING_SCHEMA,
@@ -80,6 +81,7 @@ from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
+from lakehouse_cv.transforms.gold_work_queue import build_work_queue
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     publish_build,
@@ -146,6 +148,7 @@ class GoldGroupCounts:
     num_merged_images: int
     num_boxes: int
     num_coverage: int
+    num_queued_images: int
     resolutions: Mapping[str, int]
     findings: Mapping[str, int]
     # The state of the uplift check, the count of each outcome and the quantiles of
@@ -413,6 +416,9 @@ def build_gold_group(
                 "inside_share": PART_INSIDE_SHARE,
             },
         )
+        build_work_queue(
+            connection=connection, images="gold_images", findings="gold_findings"
+        ).create_view("gold_work_queue")
         counts = _write_tables(connection=connection, target_dir=target_dir)
     manifest = GoldGroupManifest(
         build_id=build_id,
@@ -941,16 +947,24 @@ greatest(0, least(part.x + part.w, whole.x + whole.w) - greatest(part.x, whole.x
 / nullif(part.w * part.h, 0)
 """
 
+# `wanted_classes` feeds the work queue. The findings table does not keep it.
 _GOLD_FINDINGS = f"""
 create temp table gold_findings as
-select * from read_parquet($merge_findings)
+select
+    f.*,
+    case
+        when f."check" = '{FindingCheck.CONTESTED.value}' then [b.class_name]
+    end as wanted_classes
+from read_parquet($merge_findings) f
+left join gold_boxes b using (image_key, box_id)
 union all
 select
     '{FindingCheck.ABSENT_WITH_BOX.value}', image_key, box_id,
     format(
         '{{}} claims {{}} absent, and {{}} box {{}} is {{}}', claimant, claimed_class,
         dataset, box_id, class_name
-    )
+    ),
+    null
 from absent_boxes
 union all
 select
@@ -961,7 +975,8 @@ select
         part.box_id,
         string_agg(distinct whole.class_name, ', ' order by whole.class_name),
         round(max(coalesce({_INSIDE_SHARE_SQL}, 0)), 3)
-    )
+    ),
+    list(distinct whole.class_name order by whole.class_name)
 from gold_boxes part
 join part_pairs pp on pp.part_class = part.class_name
 join gold_boxes whole
@@ -974,7 +989,8 @@ select
     format(
         'the {{}} box {{}} holds no {{}} box, and gold covers {{}} here',
         whole.class_name, whole.box_id, e.edge_part, e.edge_part
-    )
+    ),
+    [e.edge_part]
 from gold_boxes whole
 join part_edges e on e.whole_class = whole.class_name
 join gold_coverage c
@@ -996,7 +1012,8 @@ select
     format(
         '{{}}/{{}}/{{}} is {{}}x{{}} in silver, and the file is {{}}x{{}}',
         k.dataset, k.split, k.file_name, k.width, k.height, m.width, m.height
-    )
+    ),
+    null
 from kept k
 join (
     select distinct sha256, width, height, exif_orientation
@@ -1014,7 +1031,8 @@ select
     format(
         '{{}} holds these bytes as {{}}/{{}} and as {{}}/{{}}. Gold takes the second.',
         c.dataset, c.split, c.file_name, k.split, k.file_name
-    )
+    ),
+    null
 from copies c
 join kept k using (image_key, dataset)
 where (c.split, c.file_name) <> (k.split, k.file_name)
@@ -1109,6 +1127,11 @@ def _write_tables(
             GROUP_FINDING_SCHEMA,
             "select * from gold_findings order by all",
         ),
+        (
+            "work_queue",
+            GOLD_WORK_QUEUE_SCHEMA,
+            "select * from gold_work_queue order by priority",
+        ),
     )
     counts = {
         name: _write_rows(
@@ -1123,6 +1146,7 @@ def _write_tables(
         "num_images": counts["images"],
         "num_boxes": counts["boxes"],
         "num_coverage": counts["coverage"],
+        "num_queued_images": counts["work_queue"],
         "resolutions": _count_by(connection=connection, query=_RESOLUTION_COUNTS),
         "findings": _count_by(connection=connection, query=_FINDING_COUNTS),
     }

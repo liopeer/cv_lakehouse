@@ -65,3 +65,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0031](0031-coverage-rules-and-publisher-claims.md) | Coverage rules name the classes of a set, and silver writes the claims of the publisher as published |
 | [0032](0032-silver-writes-synsets.md) | Silver writes synsets, and gold collapses them to the target synsets by is_a until the merge |
 | [0033](0033-is-a-and-part-of-form-no-cycle-together.md) | The is_a and part_of edges form no cycle together |
+| [0036](0036-gold-orders-its-findings-in-a-work-queue.md) | Gold orders its findings in a work queue |
