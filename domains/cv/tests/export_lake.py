@@ -344,8 +344,6 @@ def _box_row(*, image: FixtureImage, box: FixtureBox) -> dict:
         "members": [{"dataset": box.dataset, "box_id": box.box_id, "iou": 1.0}],
         "contested": box.contested,
         "origin": "source",
-        "is_class_corrected": False,
-        "is_geometry_corrected": False,
         "commercial_use": image.commercial_use,
     }
 

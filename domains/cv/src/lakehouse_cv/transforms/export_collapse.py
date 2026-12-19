@@ -82,7 +82,7 @@ class ExportBox:
     y: float
     w: float
     h: float
-    # Sorted by box id.
+    # Sorted by box id and set.
     members: tuple[ExportMember, ...]
     contested: bool
     commercial_use: bool
@@ -156,8 +156,9 @@ def _collapse_cluster(
             box.box_id,
         ),
     )
+    # A confirmation is a member `curated` with the box id of a member of another set.
     members = {
-        member.box_id: ExportMember(
+        (member.box_id, member.dataset): ExportMember(
             dataset=member.dataset, box_id=member.box_id, gold_box_id=box.box_id
         )
         for box in gold_boxes
@@ -173,7 +174,7 @@ def _collapse_cluster(
         y=winner.y,
         w=winner.w,
         h=winner.h,
-        members=tuple(members[box_id] for box_id in sorted(members)),
+        members=tuple(members[key] for key in sorted(members)),
         contested=all(box.contested for box in gold_boxes),
         commercial_use=winner.commercial_use,
     )
