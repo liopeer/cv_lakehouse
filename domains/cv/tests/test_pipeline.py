@@ -330,8 +330,11 @@ def test_silver_checks_pass(
         )
         assert result.success
         evaluations = result.get_asset_check_evaluations()
-        assert len(evaluations) == 5
-        assert all(evaluation.passed for evaluation in evaluations)
+        assert len(evaluations) == len(silver_defs.build_silver_checks(name))
+        # The Open Images fixture labels an image that it does not publish.
+        assert [item.check_name for item in evaluations if not item.passed] == (
+            ["images_have_media_sizes"] if name == "open_images" else []
+        )
 
 
 def test_silver_reads_no_event_file_of_the_curators() -> None:
