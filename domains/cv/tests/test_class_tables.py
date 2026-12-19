@@ -32,6 +32,7 @@ from lakehouse_cv.transforms.class_tables import (
     SourceCategories,
     build_class_tables,
     find_class_cycle,
+    find_class_cycle_problems,
     find_class_problems,
 )
 from lakehouse_cv.transforms.layer_builds import read_build_manifest
@@ -258,6 +259,15 @@ def test_good_decisions_hold_no_problem() -> None:
             "class_edges: the is_a cycle",
         ),
         (
+            {"part_of_edges": [{"child": "wheel.n.01", "parent": "person.n.01"}]},
+            "part_of_edges: wheel.n.01 > person.n.01 names wheel.n.01, "
+            "which is not a class",
+        ),
+        (
+            {"part_of_edges": [{"child": "face.n.01", "parent": "car.n.01"}]},
+            "part_of_edges: face.n.01 > car.n.01 names car.n.01, which is not a class",
+        ),
+        (
             {"target_classes": [{"class_name": "car.n.01"}]},
             "target_classes: unknown class car.n.01",
         ),
@@ -282,14 +292,39 @@ def test_a_bad_decision_is_a_problem(
     assert any(found.startswith(problem) for found in problems), problems
 
 
-def test_a_cycle_needs_one_relation() -> None:
+def test_a_cycle_over_is_a_and_part_of_is_a_problem() -> None:
     decisions = _decisions(
         part_of_edges=[{"child": "person.n.01", "parent": "man.n.01"}]
     )
     problems = find_class_problems(
         tables=_build(decisions), decisions=decisions, wordnet=WORDNET
     )
-    assert not any("cycle" in problem for problem in problems), problems
+    assert problems == [
+        "class_edges: the is_a and part_of cycle man.n.01 -> person.n.01 -> man.n.01"
+    ]
+
+
+def test_a_grouped_in_edge_closes_no_cycle() -> None:
+    decisions = _decisions(
+        part_of_edges=[{"child": "weapon.n.01", "parent": "knife.n.01"}]
+    )
+    problems = find_class_problems(
+        tables=_build(decisions), decisions=decisions, wordnet=WORDNET
+    )
+    assert problems == []
+
+
+def test_a_grouped_in_cycle_hides_no_cycle_over_is_a_and_part_of() -> None:
+    edges = [
+        {"child": "knife.n.01", "parent": "weapon.n.01", "relation": "grouped_in"},
+        {"child": "weapon.n.01", "parent": "knife.n.01", "relation": "grouped_in"},
+        {"child": "man.n.01", "parent": "person.n.01", "relation": "is_a"},
+        {"child": "person.n.01", "parent": "man.n.01", "relation": "part_of"},
+    ]
+    assert find_class_cycle_problems(edges) == [
+        "class_edges: the grouped_in cycle knife.n.01 -> weapon.n.01 -> knife.n.01",
+        "class_edges: the is_a and part_of cycle man.n.01 -> person.n.01 -> man.n.01",
+    ]
 
 
 def test_the_decisions_map_the_categories_of_known_sources() -> None:

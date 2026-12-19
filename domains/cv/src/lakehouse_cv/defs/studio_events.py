@@ -118,7 +118,7 @@ def build_studio_events_asset(group: str) -> dg.AssetsDefinition:
         # An image or a box has one row per edit, so the events have no key.
         metadata={
             "events_schema": dg.MetadataValue.table_schema(
-                build_column_schema(EVENT_SCHEMA_V2)
+                build_column_schema(EVENT_SCHEMA_V1)
             )
         },
     )
