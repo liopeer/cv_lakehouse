@@ -204,5 +204,6 @@ def test_a_release_before_the_gold_groups_is_gone(gold_lake: CvLakeResource) -> 
 
     assert client.get(url="/v1/boxes", params={"release": "1"}).status_code == 410
     assert client.get("/v1/releases").json()[0]["format_version"] == 1
+    assert client.get("/v1/releases/1").json()["format_version"] == 1
     # A later release is never equal to a release of the format 1.
     assert _release(gold_lake).release == 2

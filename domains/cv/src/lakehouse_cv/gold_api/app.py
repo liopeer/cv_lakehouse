@@ -113,10 +113,13 @@ def create_app(store: LakeStore) -> FastAPI:
             for name in names
         ]
 
-    def read_release(release: int) -> ReleaseManifest:
+    def read_release_or_404(release: int) -> ReleaseManifest:
         if release not in list_release_numbers(paths):
             raise HTTPException(status_code=404, detail=f"No release {release}.")
-        manifest = read_release_manifest(paths=paths, release=release)
+        return read_release_manifest(paths=paths, release=release)
+
+    def read_release(release: int) -> ReleaseManifest:
+        manifest = read_release_or_404(release)
         if manifest.format_version != RELEASE_FORMAT_VERSION:
             raise HTTPException(
                 status_code=410,
@@ -203,7 +206,8 @@ def create_app(store: LakeStore) -> FastAPI:
 
     @app.get("/v1/releases/{release}")
     def read_one_release(release: int) -> ReleaseManifest:
-        return read_release(release)
+        # The manifest of a release of the format 1 still names its pinned files.
+        return read_release_or_404(release)
 
     @app.get("/v1/classes")
     def list_classes(

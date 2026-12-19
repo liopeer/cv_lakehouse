@@ -13,8 +13,9 @@ from fastapi.testclient import TestClient
 
 from lakehouse_core.manifest_files import write_manifest
 from lakehouse_cv.contract.deployment_settings import StudioClassSettings
-from lakehouse_cv.contract.gold_tables import GROUP_BOX_SCHEMA
+from lakehouse_cv.contract.gold_tables import GROUP_BOX_SCHEMA, gold_group_table_file
 from lakehouse_cv.contract.manifests import (
+    GOLD_MANIFEST,
     MEDIA_MANIFEST,
     MediaVectorsManifest,
     build_dir,
@@ -30,6 +31,7 @@ from lakehouse_cv.gold_api.arrow_responses import (
     ARROW_STREAM_MEDIA_TYPE,
     NEXT_AFTER_HEADER,
 )
+from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from tests.gold_group_lake import build_fixture_group, derive_fixture_key
 
@@ -151,6 +153,52 @@ def test_a_box_role_filter_follows_its_image(client: TestClient) -> None:
     assert [row["box_id"] for row in val] == ["d-b"]
     train = _rows(client=client, path="/v1/boxes", role="train")
     assert len(train) == NUM_BOXES - 1
+
+
+def test_a_box_takes_the_role_of_its_image_in_its_own_group(
+    client: TestClient, lake: CvLakeResource
+) -> None:
+    # A second group holds the same bytes, each image as train.
+    manifest = read_gold_group_manifest(paths=lake.paths, group="coco")
+    assert manifest is not None
+    source_dir = lake.paths.gold_group_build_dir(
+        group="coco", build_id=manifest.build_id
+    )
+    target_dir = lake.paths.gold_group_build_dir(
+        group="pp4av", build_id=manifest.build_id
+    )
+    target_dir.mkdir(parents=True)
+    images = pq.read_table(
+        str(gold_group_table_file(build_dir=source_dir, table="images"))
+    )
+    images = images.set_column(
+        images.schema.get_field_index("role"),
+        "role",
+        pa.array(["train"] * images.num_rows),
+    )
+    pq.write_table(
+        images, str(gold_group_table_file(build_dir=target_dir, table="images"))
+    )
+    boxes = pq.read_table(
+        str(gold_group_table_file(build_dir=source_dir, table="boxes"))
+    )
+    boxes = boxes.set_column(
+        boxes.schema.get_field_index("box_id"),
+        "box_id",
+        pa.array([f"copy-{box_id}" for box_id in boxes["box_id"].to_pylist()]),
+    )
+    pq.write_table(
+        boxes, str(gold_group_table_file(build_dir=target_dir, table="boxes"))
+    )
+    write_manifest(
+        path=lake.paths.gold_group_dir("pp4av") / GOLD_MANIFEST,
+        manifest=manifest.model_copy(update={"group": "pp4av"}),
+    )
+
+    val = _rows(client=client, path="/v1/boxes", role="val")
+    assert [row["box_id"] for row in val] == ["d-b"]
+    train = _rows(client=client, path="/v1/boxes", role="train", group="pp4av")
+    assert len(train) == NUM_BOXES
 
 
 def test_paging_returns_every_box_once(client: TestClient) -> None:
