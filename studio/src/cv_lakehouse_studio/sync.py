@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Overwrite one Studio dataset with its slice of gold.
+"""Overwrite one Studio dataset with its slice of a gold group.
 
 Every run writes every image and every box of gold, by the ids of gold. A row that
 exists is updated in place, so a rerun changes nothing. The lake owns the annotations,
@@ -27,7 +27,7 @@ from sqlmodel import Session
 from cv_lakehouse_studio.gold_client import (
     EventMarker,
     GoldClient,
-    GoldDataset,
+    GoldGroup,
     GoldSlice,
 )
 from cv_lakehouse_studio.scaffolding import (
@@ -38,12 +38,13 @@ from cv_lakehouse_studio.scaffolding import (
 from cv_lakehouse_studio.staging import (
     create_embedding_staging_table,
     create_staging_tables,
+    derive_studio_ids,
     stage_boxes,
     stage_embeddings,
     stage_images,
     stage_names,
 )
-from cv_lakehouse_studio.studio_datasets import StudioDataset
+from cv_lakehouse_studio.studio_datasets import StudioDataset, name_group_dataset
 from cv_lakehouse_studio.sync_state import (
     GOLD_LOG_SEQUENCE_SETTING,
     ORIGIN_SETTING,
@@ -55,6 +56,7 @@ from cv_lakehouse_studio.sync_state import (
 # The largest statement of a healthy first sync runs for minutes. A bad plan runs for
 # hours.
 DEFAULT_STATEMENT_TIMEOUT_SECONDS = 1800.0
+ROLE_TAGS = ("role/train", "role/val", "role/test")
 
 
 @dataclass(frozen=True)
@@ -77,35 +79,31 @@ def find_gold_log_sequence(session: Session, last_event: EventMarker | None) -> 
     return last_event.log_sequence
 
 
-def sync_dataset(
+def sync_group(
     *,
     client: GoldClient,
-    dataset: GoldDataset,
+    group: GoldGroup,
     studio_dataset: StudioDataset,
     class_names: Sequence[str],
+    embedding_model: str | None,
     image_base: str,
     statement_timeout_seconds: float,
 ) -> SyncReport:
+    """Overwrite one Studio dataset of a gold group.
+
+    A box takes the nearest of `class_names` up is_a. A box with none of them above it
+    is left out, so the curators see a closed set of labels.
+    """
     name = studio_dataset.name
     gold_slice = studio_dataset.gold_slice
-    splits = [
-        split
-        for split in dataset.splits
-        if gold_slice.split is None or split.split == gold_slice.split
-    ]
     # The resolvers commit, and a commit drops the staging tables, so every resolver
     # call comes before the first staging statement.
     scaffold = get_or_create_dataset_scaffold(
-        dataset=name,
-        class_names=class_names,
-        tag_names=sorted(
-            {f"role/{split.role}" for split in splits}
-            | {f"split/{split.split}" for split in splits}
-        ),
+        dataset=name, class_names=class_names, tag_names=ROLE_TAGS
     )
     session = scaffold.session
     gold_log_sequence = find_gold_log_sequence(
-        session=session, last_event=dataset.last_event
+        session=session, last_event=group.last_event
     )
 
     _begin_sync_transaction(
@@ -117,20 +115,25 @@ def sync_dataset(
     stage_names(session=session, table="stage_label", ids=scaffold.label_ids)
     stage_names(session=session, table="stage_tag", ids=scaffold.tag_ids)
     for page in client.iter_pages(table="images", gold_slice=gold_slice):
-        stage_images(session=session, page=page)
-    for page in client.iter_pages(table="boxes", gold_slice=gold_slice):
-        stage_boxes(session=session, page=page)
+        stage_images(session=session, group=group.group, page=page)
+    # Without a class, every box leaves, as no box has a label.
+    if class_names:
+        for page in client.iter_pages(
+            table="boxes", gold_slice=gold_slice, collapse_to=class_names
+        ):
+            stage_boxes(session=session, group=group.group, page=page)
     # Autovacuum never analyzes a temp table. Without statistics, the planner guesses
     # the size of each staging table.
     session.execute(text("analyze stage_label, stage_tag, stage_image, stage_box"))
 
     parameters = {
-        "dataset": dataset.dataset,
+        "dataset": name_group_dataset(group.group),
+        "group": group.group,
         "image_base": image_base.rstrip("/"),
         "collection": scaffold.collection_id,
         "annotations": scaffold.annotation_collection_id,
         "now": datetime.now(tz=UTC).replace(tzinfo=None),
-        "model_name": dataset.embedding_model,
+        "model_name": embedding_model,
         "dataset_id": scaffold.dataset_id,
     }
     counts = {
@@ -138,7 +141,7 @@ def sync_dataset(
         for key, statement in _MERGE_STATEMENTS
     }
     lacks_vectors = (
-        dataset.embedding_model is not None
+        embedding_model is not None
         and session.execute(text(_LACKS_VECTORS_QUERY), parameters).scalar_one()
     )
     session.commit()
@@ -147,8 +150,10 @@ def sync_dataset(
         _load_vectors(
             client=client,
             scaffold=scaffold,
-            dataset=dataset,
+            group=group.group,
+            embedding_model=embedding_model,
             gold_slice=gold_slice,
+            class_names=class_names,
             statement_timeout_seconds=statement_timeout_seconds,
             gold_log_sequence=gold_log_sequence,
         )
@@ -189,8 +194,10 @@ def _load_vectors(
     *,
     client: GoldClient,
     scaffold: DatasetScaffold,
-    dataset: GoldDataset,
+    group: str,
+    embedding_model: str | None,
     gold_slice: GoldSlice,
+    class_names: Sequence[str],
     statement_timeout_seconds: float,
     gold_log_sequence: int,
 ) -> int:
@@ -199,15 +206,17 @@ def _load_vectors(
     The sync runs this only when a sample lacks a vector, as it reads every vector of
     the slice. A vector replaces the one in place.
     """
-    pages = _iter_embedding_pages(client=client, gold_slice=gold_slice)
+    pages = _iter_embedding_pages(
+        client=client, group=group, gold_slice=gold_slice, class_names=class_names
+    )
     first_page = next(pages, None)
-    if first_page is None or dataset.embedding_model is None:
+    if first_page is None or embedding_model is None:
         return 0
     # The first page tells the dimension, which the model row needs. The resolver
     # commits, so it comes before the staging table.
     model_id = get_or_create_default_embedding_model(
         scaffold=scaffold,
-        name=dataset.embedding_model,
+        name=embedding_model,
         dimension=len(first_page[1].column("embedding")[0]),
     )
     session = scaffold.session
@@ -232,17 +241,27 @@ def _load_vectors(
 
 
 def _iter_embedding_pages(
-    *, client: GoldClient, gold_slice: GoldSlice
+    *,
+    client: GoldClient,
+    group: str,
+    gold_slice: GoldSlice,
+    class_names: Sequence[str],
 ) -> Iterator[tuple[list[str], pa.Table]]:
-    """Yield the ids and the page of every page that holds a vector.
+    """Yield the sample ids and the page of every page that holds a vector.
 
-    An image id and a box id are both the id of a LightlyStudio sample, so the two
-    tables go into one staging table.
+    An image and a box are both a LightlyStudio sample, so the two tables go into one
+    staging table. A crop vector comes only for a box that the sync writes.
     """
-    for table, key in (("embeddings", "image_id"), ("crop_embeddings", "box_id")):
-        for page in client.iter_pages(table=table, gold_slice=gold_slice):
+    tables: list[tuple[str, str, Sequence[str]]] = [("embeddings", "image_key", ())]
+    if class_names:
+        tables.append(("crop_embeddings", "box_id", class_names))
+    for table, key, collapse_to in tables:
+        for page in client.iter_pages(
+            table=table, gold_slice=gold_slice, collapse_to=collapse_to
+        ):
             if page.num_rows:
-                yield page.column(key).to_pylist(), page
+                ids = derive_studio_ids(group=group, keys=page.column(key))
+                yield ids.to_pylist(), page
 
 
 # A box with a log entry after the last one that gold holds. A curator edited it, and
@@ -288,6 +307,17 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        # A gold build can give an image a stricter role. The old role tag goes.
+        "stale_image_tags",
+        """
+        delete from sampletaglinktable link
+        using stage_image image, stage_tag tag
+        where link.sample_id = image.image_id
+          and link.tag_id = tag.tag_id
+          and tag.name <> 'role/' || image.role
+        """,
+    ),
+    (
         # The lake writes its own tags. A tag that a curator changes stays in
         # LightlyStudio, and the lake never reads it.
         "image_tags",
@@ -295,8 +325,7 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         insert into sampletaglinktable (sample_id, tag_id)
         select image.image_id, tag.tag_id
         from stage_image image
-        join stage_tag tag
-            on tag.name in ('role/' || image.role, 'split/' || image.split)
+        join stage_tag tag on tag.name = 'role/' || image.role
         on conflict do nothing
         """,
     ),
@@ -314,8 +343,18 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         "loaded_images",
         f"""
         insert into {SYNC_SCHEMA}.loaded_image (image_id, dataset, split, file_name)
-        select image_id, :dataset, split, file_name from stage_image
-        on conflict (image_id) do nothing
+        select image_id, :dataset, role, image_key from stage_image
+        on conflict (image_id) do update
+            set split = excluded.split
+            where loaded_image.split <> excluded.split
+        """,
+    ),
+    (
+        "loaded_boxes",
+        f"""
+        insert into {SYNC_SCHEMA}.loaded_group_box (sample_id, gold_group, box_id)
+        select box_id, :group, gold_box_id from stage_box
+        on conflict (sample_id) do nothing
         """,
     ),
     (

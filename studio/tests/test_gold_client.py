@@ -42,45 +42,49 @@ def test_iter_pages_follows_the_cursor_to_the_last_page() -> None:
         transport=httpx.MockTransport(respond),
     )
     pages = list(
-        client.iter_pages(table="boxes", gold_slice=GoldSlice(dataset="faces"))
+        client.iter_pages(
+            table="boxes",
+            gold_slice=GoldSlice(group="faces"),
+            collapse_to=["face.n.01", "head.n.01"],
+        )
     )
 
     assert [page.column("box_id").to_pylist() for page in pages] == [["a", "b"], ["c"]]
     assert [request.url.params.get("after") for request in requests] == [None, "b"]
     assert all(
         request.headers["Accept"] == ARROW_STREAM_MEDIA_TYPE
-        and request.url.params["dataset"] == "faces"
+        and request.url.params["group"] == "faces"
         and request.url.params["release"] == "draft"
+        and request.url.params.get_list("collapse_to") == ["face.n.01", "head.n.01"]
         for request in requests
     )
 
 
 def test_read_meta_and_class_names_parse_the_api_answers() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/classes":
+        if request.url.path == "/v1/studio_classes":
             return httpx.Response(
-                status_code=200, json=[{"class_id": 0, "class_name": "face"}]
+                status_code=200,
+                json=[{"class_name": "person.n.01", "display_name": "person"}],
             )
         return httpx.Response(
             status_code=200,
             json={
-                "build_id": "b1",
-                "built_at": "2026-01-01T00:00:00Z",
-                "code_version": "abc",
-                "datasets": [
+                "groups": [
                     {
-                        "dataset": "faces",
-                        "license": "MIT",
-                        "commercial_use": True,
-                        "silver_code_version": "x",
-                        "silver_build_id": "s1",
-                        "last_event": {"chain_id": "c1", "log_sequence": 7},
-                        "embedding_model": None,
-                        "splits": [
-                            {"split": "train", "role": "train", "image_root": "r"}
-                        ],
+                        "build_id": "b1",
+                        "built_at": "2026-01-01T00:00:00Z",
+                        "code_version": "abc",
+                        "group": "coco",
+                        "inputs": [],
+                        "trust_build_id": "t",
+                        "classes_build_id": "c",
+                        "coverage_rules_build_id": "r",
+                        "image_files_build_ids": {"coco": "f"},
                     }
                 ],
+                "embedding_model": "mobileclip_s0",
+                "embedding_version": "1",
             },
         )
 
@@ -91,12 +95,11 @@ def test_read_meta_and_class_names_parse_the_api_answers() -> None:
         embedding_rows_per_page=2,
         transport=httpx.MockTransport(respond),
     )
-    assert client.read_class_names() == ["face"]
+    assert client.read_studio_class_names() == ["person.n.01"]
     meta = client.read_meta()
-    assert (meta.build_id, meta.datasets[0].splits[0].role) == ("b1", "train")
-    last_event = meta.datasets[0].last_event
-    assert last_event is not None
-    assert (last_event.chain_id, last_event.log_sequence) == ("c1", 7)
+    assert [(group.group, group.build_id) for group in meta.groups] == [("coco", "b1")]
+    assert meta.groups[0].last_event is None
+    assert meta.embedding_model == "mobileclip_s0"
 
 
 def test_a_slice_reaches_the_api_as_parameters() -> None:
@@ -115,15 +118,14 @@ def test_a_slice_reaches_the_api_as_parameters() -> None:
         embedding_rows_per_page=2,
         transport=httpx.MockTransport(respond),
     )
-    gold_slice = GoldSlice(dataset="faces", split="train", shard=1, num_shards=4)
-    assert client.count_images(GoldSlice(dataset="faces")) == 7
+    gold_slice = GoldSlice(group="faces", shard=1, num_shards=4)
+    assert client.count_images(GoldSlice(group="faces")) == 7
     list(client.iter_pages(table="images", gold_slice=gold_slice))
 
-    assert dict(requests[0].url.params) == {"dataset": "faces", "release": "draft"}
+    assert dict(requests[0].url.params) == {"group": "faces", "release": "draft"}
     assert {
-        key: requests[1].url.params[key]
-        for key in ("dataset", "split", "shard", "num_shards")
-    } == {"dataset": "faces", "split": "train", "shard": "1", "num_shards": "4"}
+        key: requests[1].url.params[key] for key in ("group", "shard", "num_shards")
+    } == {"group": "faces", "shard": "1", "num_shards": "4"}
 
 
 def test_a_page_of_embeddings_holds_fewer_rows() -> None:
@@ -141,6 +143,6 @@ def test_a_page_of_embeddings_holds_fewer_rows() -> None:
         transport=httpx.MockTransport(respond),
     )
     for table in ("boxes", "embeddings", "crop_embeddings"):
-        list(client.iter_pages(table=table, gold_slice=GoldSlice(dataset="faces")))
+        list(client.iter_pages(table=table, gold_slice=GoldSlice(group="faces")))
 
     assert [request.url.params["limit"] for request in requests] == ["10", "2", "2"]

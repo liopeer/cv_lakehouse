@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Sequence
+from hashlib import md5
 from uuid import UUID
 
 import numpy as np
@@ -30,13 +31,14 @@ _CREATE_STAGING_TABLES = (
     """
     create temp table stage_image (
         image_id uuid, file_name text, width integer, height integer,
-        image_path text, role text, split text
+        image_path text, role text, image_key text
     ) on commit drop
     """,
     """
     create temp table stage_box (
         box_id uuid, image_id uuid, label text, confidence double precision,
-        x integer, y integer, width integer, height integer, origin text
+        x integer, y integer, width integer, height integer, origin text,
+        gold_box_id text
     ) on commit drop
     """,
 )
@@ -66,37 +68,55 @@ def stage_names(session: Session, table: str, ids: dict[str, UUID]) -> None:
         )
 
 
-def stage_images(session: Session, page: pa.Table) -> None:
+def derive_studio_id(*, group: str, key: str) -> str:
+    """Return the sample id of an image key or a box id of a gold group.
+
+    A digest per group, so a sample of a group dataset never takes the id of a sample
+    of the datasets before the groups.
+    """
+    return str(UUID(hex=md5(f"gold/{group}/{key}".encode()).hexdigest()))
+
+
+def derive_studio_ids(*, group: str, keys: pa.ChunkedArray | pa.Array) -> pa.Array:
+    return pa.array(
+        [derive_studio_id(group=group, key=key) for key in keys.to_pylist()],
+        type=pa.string(),
+    )
+
+
+def stage_images(*, session: Session, group: str, page: pa.Table) -> None:
     _copy_as_csv(
         session=session,
         table="stage_image",
         columns={
-            "image_id": page.column("image_id"),
+            "image_id": derive_studio_ids(group=group, keys=page.column("image_key")),
             "file_name": page.column("file_name"),
             "width": page.column("width"),
             "height": page.column("height"),
             "image_path": page.column("image_path"),
             "role": page.column("role"),
-            "split": page.column("split"),
+            "image_key": page.column("image_key"),
         },
     )
 
 
-def stage_boxes(session: Session, page: pa.Table) -> None:
+def stage_boxes(*, session: Session, group: str, page: pa.Table) -> None:
     _copy_as_csv(
         session=session,
         table="stage_box",
         columns={
-            "box_id": page.column("box_id"),
-            "image_id": page.column("image_id"),
+            "box_id": derive_studio_ids(group=group, keys=page.column("box_id")),
+            "image_id": derive_studio_ids(group=group, keys=page.column("image_key")),
             "label": page.column("class_name"),
-            "confidence": page.column("confidence"),
+            # A merged box has no confidence.
+            "confidence": pa.nulls(page.num_rows, type=pa.float64()),
             # LightlyStudio stores whole pixels. Gold keeps the exact float.
             "x": _round_to_pixels(page.column("x")),
             "y": _round_to_pixels(page.column("y")),
             "width": _round_to_pixels(page.column("w")),
             "height": _round_to_pixels(page.column("h")),
             "origin": page.column("origin"),
+            "gold_box_id": page.column("box_id"),
         },
     )
 
