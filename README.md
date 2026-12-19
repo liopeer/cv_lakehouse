@@ -112,7 +112,7 @@ A run writes a new build under `builds/`, checks every box, and only then replac
 `_silver.json`, which names the build. A run that fails leaves the last good build in
 place. Silver keeps the current build and the one before it.
 
-The id of a build digests the code version and the inputs: bronze and the event files
+The id of a build digests the code version and the inputs: bronze and the classes
 for silver, the silver build for the embeddings, and the silver builds for gold. A run
 on the same inputs writes nothing. Each asset reports its build id to Dagster as its
 data version, and the asset downstream reads that build by its id. See
@@ -144,36 +144,13 @@ for a query and for training.
 
 ### Corrections in silver
 
-The plan replaces this fold. A later record makes the edits their own annotation set,
-`silver/curated`, which feeds the merge in gold.
+Silver folds no edit of a curator. The edits and the reviews become their own
+annotation set, `silver/curated`, which feeds the merge in gold. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
-Silver folds every [event file](#corrections) of its dataset over the normalised source.
-Bronze stays as published. Silver keeps the latest event of each box, in the order of
-the files and then of the log, and compares it with the source box:
-
-| The latest event | Silver |
-| --- | --- |
-| holds another label | takes the class. The box keeps its exact float coordinates |
-| holds another box, in whole pixels | takes the whole pixels of LightlyStudio, clipped to the image |
-| is a tombstone | drops the box, and counts it under `dropped_reasons` as `studio_deleted` |
-| names a box that the source does not hold | adds it, under the id that LightlyStudio gave it |
-| equals the source box, rounded to whole pixels | changes nothing |
-
-- Three columns say what happened to a box: `origin` is `source` or `studio`, and
-  `is_class_corrected` and `is_geometry_corrected` mark a change.
-- A corrected box keeps its `attr_*` grades and its `source_class`. A drawn box has
-  neither.
-- A label is a synset of `config/classes`, or a label from before the synsets: `face`,
-  `license_plate`, `head`, `person`, `text` and `other`. Any other label becomes
-  `other.n.01`, and `source_class` carries the label.
-- A label that names the class of the box, or an `is_a` ancestor of it, changes
-  nothing. Gold shows a `man.n.01` box as `person.n.01`.
-- The check `corrections_are_applied` lists such labels, and the events that found no
-  image. It warns and never blocks.
-- `_silver.json` names the last log entry that silver folded, and `_gold.json` copies it.
-  The sync leaves a box that a curator edited after that entry.
-
-A new event file marks silver stale. Rebuild silver and gold by hand.
+- The columns `origin`, `is_class_corrected` and `is_geometry_corrected` stay until gold
+  merges `silver/curated`. They hold `source`, false and false.
+- `last_event` in `_silver.json` stays null.
 
 ### Flagged boxes
 
