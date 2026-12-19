@@ -25,6 +25,7 @@ from lakehouse_cv.transforms.embeddings import (
     Embedder,
     InferenceClient,
     InferResult,
+    TextEmbedder,
 )
 
 
@@ -92,13 +93,14 @@ def _decode_infer_input(infer_input: grpcclient.InferInput) -> list[Any]:
     return list(np.frombuffer(buffer=content, dtype=np.int64))
 
 
-class FakeEmbedder(Embedder):
+class FakeEmbedder(Embedder, TextEmbedder):
     """Answer like the embedder, and remember what it was asked to embed."""
 
     def __init__(self, preprocessing: str = "pillow-torchvision-1") -> None:
         self.paths: list[str] = []
         self.crops: list[Crop] = []
         self.preprocessing = preprocessing
+        self.texts: list[str] = []
 
     def read_preprocessing(self) -> str:
         return self.preprocessing
@@ -110,3 +112,7 @@ class FakeEmbedder(Embedder):
     def embed_crops(self, crops: Sequence[Crop]) -> NDArray[np.float32]:
         self.crops.extend(crops)
         return unit_vectors(len(crops))
+
+    def embed_texts(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        self.texts.extend(texts)
+        return unit_vectors(len(texts))

@@ -376,6 +376,14 @@ so a comment rebuilds nothing. The sensor `settings_sensor` starts stopped. Once
 on, it runs an asset when the content of its file changes, and adds a partition for each
 new spec.
 
+### Class embeddings
+
+The asset `config/class_embeddings` embeds each class as text with the MobileCLIP text
+encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class with a gloss
+also gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class
+and prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. A new build
+fails when the Triton server does not answer. No export reads it.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |
@@ -571,6 +579,9 @@ $CV_LAKEHOUSE_ROOT/
   config/coverage_rules/
     _coverage_rules.json             the current build, and the build of the classes
     builds/<id>/coverage_rules.parquet   one row per set and class, with `*` expanded
+  config/class_embeddings/
+    _class_embeddings.json           the current build, and the build of the classes
+    builds/<id>/class_embeddings.parquet  one text vector per class and prompt
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
