@@ -19,6 +19,9 @@ EXPORT_NAME_PATTERN = r"^[a-z0-9_]+$"
 SYNSET_PATTERN = re.compile(r"^[a-z0-9_.'-]+\.[nvasr]\.[0-9]{2}$")
 # The order in which the splits take their images. An image goes to one split only.
 SPLIT_FILL_ORDER = (SplitRole.TEST, SplitRole.VAL, SplitRole.TRAIN)
+# The LightlyStudio dataset of a spec with `studio: true` is `<spec>_EXPORT`. See ADR
+# 0029.
+STUDIO_EXPORT_SUFFIX = "_EXPORT"
 
 
 class CoveragePolicy(StrEnum):
@@ -128,5 +131,17 @@ class ExportSpec(BaseModel):
     def target_names(self) -> list[str]:
         return sorted(self.classes)
 
+    @property
+    def studio_dataset(self) -> str:
+        return name_export_studio_dataset(self.name)
+
+    def root_synset(self, target: str) -> str:
+        """Return the first synset of a target. An edit in LightlyStudio takes it."""
+        return self.classes[target][0]
+
     def category_id(self, target: str) -> int:
         return self.target_names.index(target) + 1
+
+
+def name_export_studio_dataset(spec_name: str) -> str:
+    return f"{spec_name}{STUDIO_EXPORT_SUFFIX}"

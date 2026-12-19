@@ -11,7 +11,7 @@ that Dagster recorded. See ADR 0015 and ADR 0027.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -29,10 +29,13 @@ from lakehouse_cv.contract.export_specs import (
 )
 from lakehouse_cv.contract.manifests import (
     EXPORT_MANIFEST,
+    CuratedManifest,
+    EventMarker,
     ExportManifest,
     ExportSplitCounts,
     GoldGroupManifest,
 )
+from lakehouse_cv.contract.silver_tables import CURATED_DATASET
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
@@ -221,6 +224,10 @@ def build_export(
     tree = ClassTree.from_tables(
         classes=class_tables["classes"], class_edges=class_tables["class_edges"]
     )
+    if spec.studio:
+        problems = find_studio_class_problems(spec=spec, tree=tree)
+        if problems:
+            raise ValueError(" ".join(problems))
     target_map = TargetMap.from_spec_classes(spec_classes=spec.classes, tree=tree)
     golds = {
         group: _read_gold_group_build(
@@ -291,9 +298,56 @@ def build_export(
         fingerprint=fingerprint,
         targets=list(target_map.targets),
         splits=counts,
+        last_event=find_held_studio_event(
+            paths=paths, golds=golds.values(), studio_dataset=spec.studio_dataset
+        ),
     )
     publish_build(manifest_path=manifest_path, manifest=manifest)
     return ExportBuild(manifest=manifest, is_reused=False)
+
+
+def find_studio_class_problems(*, spec: ExportSpec, tree: ClassTree) -> list[str]:
+    """List each synset that is not an is_a descendant of the root of its target.
+
+    An edit in LightlyStudio takes the root synset of its target, so a synset beside
+    the root would take a class that is not its own. See ADR 0029.
+    """
+    return [
+        f"The target {target} of the studio export {spec.name} names {synset}, which "
+        f"is no is_a descendant of its first synset {spec.root_synset(target)}."
+        for target, synsets in sorted(spec.classes.items())
+        for synset in synsets[1:]
+        if not tree.is_ancestor(ancestor=spec.root_synset(target), name=synset)
+    ]
+
+
+def find_held_studio_event(
+    *, paths: CvLakePaths, golds: Iterable[GoldGroupManifest], studio_dataset: str
+) -> EventMarker | None:
+    """Return the last event of the dataset that every gold build merged, or None.
+
+    The earliest marker of one chain wins. A gold build whose curated build is gone, or
+    that merged no event of the dataset, holds none.
+    """
+    markers: list[EventMarker] = []
+    for gold in golds:
+        curated_input = next(
+            (item for item in gold.inputs if item.dataset == CURATED_DATASET), None
+        )
+        if curated_input is None:
+            return None
+        curated = read_whole_build(
+            layer_dir=paths.silver_dir(CURATED_DATASET),
+            build_id=curated_input.silver_build_id,
+            model=CuratedManifest,
+        )
+        marker = None if curated is None else curated.last_events.get(studio_dataset)
+        if marker is None:
+            return None
+        markers.append(marker)
+    if not markers or len({marker.chain_id for marker in markers}) > 1:
+        return None
+    return min(markers, key=lambda marker: marker.log_sequence)
 
 
 def _read_gold_group_build(
