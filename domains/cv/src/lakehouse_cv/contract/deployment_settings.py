@@ -77,19 +77,6 @@ class StudioClassSettings(BaseModel):
     classes: list[str] | None = None
 
 
-class ExportSpecDraft(BaseModel):
-    """The fields of an export spec that every reader needs.
-
-    The export milestone replaces it with a strict model, so it keeps every other field.
-    """
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    name: str = Field(pattern=r"^[a-z0-9_]+$")
-    # Each target class and the synsets whose subtrees it takes.
-    classes: dict[str, list[str]]
-
-
 def canonical_json(model: BaseModel) -> bytes:
     return json.dumps(
         model.model_dump(mode="json"), sort_keys=True, separators=(",", ":")

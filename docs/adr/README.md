@@ -57,4 +57,5 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0022](0022-an-outside-input-is-pinned-where-it-enters.md) | An input from outside the DAG is pinned where it enters |
 | [0023](0023-coverage-says-what-a-missing-box-means.md) | Coverage says what a missing box means |
 | [0025](0025-settings-live-in-the-deployment-repo.md) | The settings live in the deployment repository |
+| [0027](0027-export-specs-and-releases.md) | Export specs collapse gold to target classes, sample disjoint splits, and release COCO JSON |
 | [0031](0031-coverage-rules-and-publisher-claims.md) | Coverage rules name the classes of a set, and silver writes the claims of the publisher as published |
