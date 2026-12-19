@@ -4,9 +4,12 @@
 #
 """The collapse maps gold boxes to targets, and joins the boxes of one target."""
 
+from dataclasses import replace
+
 from lakehouse_cv.transforms.export_collapse import (
     ExportMember,
     GoldBox,
+    GoldMember,
     ImageCollapse,
     collapse_image_boxes,
 )
@@ -44,6 +47,26 @@ def test_a_man_and_a_woman_of_two_sets_are_one_person() -> None:
         ExportMember(dataset="lvis", box_id="b2", gold_box_id="b2"),
     )
     assert collapse.joined == 1
+
+
+def test_a_confirmation_keeps_the_member_of_its_set() -> None:
+    confirmed = make_gold_box(dataset="coco", box_id="b1", class_name="person.n.01")
+    collapse = _collapse(
+        [
+            replace(
+                confirmed,
+                members=(
+                    *confirmed.members,
+                    GoldMember(dataset="curated", box_id="b1", iou=1.0),
+                ),
+            )
+        ]
+    )
+    [box] = collapse.boxes
+    assert box.members == (
+        ExportMember(dataset="coco", box_id="b1", gold_box_id="b1"),
+        ExportMember(dataset="curated", box_id="b1", gold_box_id="b1"),
+    )
 
 
 def test_two_persons_of_one_set_stay_apart() -> None:

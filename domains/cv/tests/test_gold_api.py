@@ -36,7 +36,7 @@ from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from tests.gold_group_lake import build_fixture_group, derive_fixture_key
 
 ARROW = {"Accept": ARROW_STREAM_MEDIA_TYPE}
-NUM_BOXES = 19
+NUM_BOXES = 20
 
 
 @pytest.fixture
@@ -82,7 +82,9 @@ def test_meta_names_every_gold_group(client: TestClient) -> None:
         "coco",
         "coco_wholebody",
         "lvis",
+        "curated",
     ]
+    assert meta["groups"][0]["last_event"] == {"chain_id": "chain", "log_sequence": 7}
     assert meta["embedding_model"] is None
 
 

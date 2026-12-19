@@ -2,7 +2,7 @@
 SPDX-License-Identifier: MIT
 Copyright (c) 2025–2026 Lionel Peer
 -->
-# ADR 0034: Silver takes the image sizes from media
+# ADR 0037: Silver takes the image sizes from media
 
 - Status: accepted
 - Date: 2026-12-19
