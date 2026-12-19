@@ -22,6 +22,10 @@ from lakehouse_core.bronze_manifest import BRONZE_MANIFEST, BronzeMode
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import write_manifest
 from lakehouse_core.parquet_files import open_parquet_writer
+from lakehouse_cv.contract.class_embeddings import (
+    CLASS_EMBEDDING_SCHEMA,
+    class_embeddings_file,
+)
 from lakehouse_cv.contract.config_tables import (
     CLASS_EDGE_SCHEMA,
     CLASS_SCHEMA,
@@ -33,22 +37,27 @@ from lakehouse_cv.contract.coverage_rules import (
     coverage_rules_file,
 )
 from lakehouse_cv.contract.manifests import (
+    CLASS_EMBEDDINGS_MANIFEST,
     CLASSES_MANIFEST,
     COVERAGE_RULES_MANIFEST,
     MEDIA_MANIFEST,
     SILVER_MANIFEST,
+    ClassEmbeddingsManifest,
     ClassesManifest,
     CoverageRulesManifest,
     CvBronzeManifest,
     MediaManifest,
+    MediaVectorsManifest,
     SilverManifest,
     build_dir,
 )
 from lakehouse_cv.contract.media_tables import (
     IMAGE_FILE_SCHEMA,
+    MEDIA_CROP_EMBEDDING_SCHEMA,
     MEDIA_IMAGE_SCHEMA,
     image_files_file,
     media_images_file,
+    vectors_file,
 )
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
@@ -60,10 +69,12 @@ from lakehouse_cv.contract.silver_tables import (
 )
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET, SPEC_BY_NAME
+from lakehouse_cv.transforms.embeddings import EMBEDDING_MODEL
 from lakehouse_cv.transforms.gold_merge_build import GoldGroupInputs
 from lakehouse_cv.transforms.layer_builds import publish_build
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from lakehouse_cv.transforms.trust_merge import MergeBox
+from lakehouse_cv.transforms.uplift_embedding_check import CropKey
 from tests.gold_merge_fixture import (
     GOLD_MERGE_IMAGES,
     IS_A_EDGES,
@@ -288,6 +299,79 @@ def write_group_lake(
             for source in sources
         },
     )
+
+
+def write_class_embeddings(
+    *, store: LakeStore, class_vectors: Mapping[str, Sequence[float]]
+) -> str:
+    """Write one prompt vector per class as `config/class_embeddings`."""
+    layer_dir = CvLakePaths(store.root).config_dir("class_embeddings")
+    _write_table(
+        path=class_embeddings_file(build_dir(layer_dir=layer_dir, build_id="text1")),
+        table=pa.Table.from_pylist(
+            mapping=[
+                {
+                    "class_name": name,
+                    "template": "display_name",
+                    "prompt": f"a photo of a {name}",
+                    "embedding_model": EMBEDDING_MODEL,
+                    "embedding_version": "1",
+                    "embedding": list(vector),
+                }
+                for name, vector in sorted(class_vectors.items())
+            ],
+            schema=CLASS_EMBEDDING_SCHEMA,
+        ),
+    )
+    publish_build(
+        manifest_path=layer_dir / CLASS_EMBEDDINGS_MANIFEST,
+        manifest=ClassEmbeddingsManifest(
+            build_id="text1",
+            code_version="test",
+            classes_build_id="classes1",
+            embedding_model=EMBEDDING_MODEL,
+            embedding_version="1",
+        ),
+    )
+    return "text1"
+
+
+def write_crop_embeddings(
+    *, store: LakeStore, crop_vectors: Mapping[CropKey, Sequence[float]]
+) -> str:
+    """Write the given crop vectors as `media/crop_embeddings`."""
+    layer_dir = CvLakePaths(store.root).media_dir("crop_embeddings")
+    _write_table(
+        path=vectors_file(build_dir(layer_dir=layer_dir, build_id="crops1")),
+        table=pa.Table.from_pylist(
+            mapping=[
+                {
+                    "sha256": key.sha256,
+                    "crop_x": key.x,
+                    "crop_y": key.y,
+                    "crop_width": key.width,
+                    "crop_height": key.height,
+                    "embedding_model": EMBEDDING_MODEL,
+                    "embedding_version": "1/test",
+                    "embedding": list(vector),
+                }
+                for key, vector in sorted(
+                    crop_vectors.items(), key=lambda item: item[0].sha256
+                )
+            ],
+            schema=MEDIA_CROP_EMBEDDING_SCHEMA,
+        ),
+    )
+    publish_build(
+        manifest_path=layer_dir / MEDIA_MANIFEST,
+        manifest=MediaVectorsManifest(
+            build_id="crops1",
+            code_version="test",
+            embedding_model=EMBEDDING_MODEL,
+            embedding_version="1/test",
+        ),
+    )
+    return "crops1"
 
 
 def _write_table(*, path: UPath, table: pa.Table) -> None:

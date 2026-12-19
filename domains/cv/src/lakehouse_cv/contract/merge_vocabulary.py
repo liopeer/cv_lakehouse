@@ -25,6 +25,8 @@ class FindingCheck(StrEnum):
     CONTESTED = "contested"
     # Two sets box the same object as sibling classes, such as car and truck.
     CLASS_CONFLICT = "class_conflict"
+    # The crop vector disagrees with a finer class, so the box does not take it.
+    UPLIFT_REJECTED_BY_EMBEDDING = "uplift_rejected_by_embedding"
     # A set claims the class absent on the image, and another set boxes it there.
     ABSENT_WITH_BOX = "absent_with_box"
     # A box of a part lies outside every box of its whole on the image.
