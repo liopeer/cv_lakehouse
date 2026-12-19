@@ -276,6 +276,28 @@ that the set maps a category to. A row that names a class wins over `*`. The ass
 `config/coverage_rules` expands `*` on the classes, checks every row, and writes
 `config/coverage_rules/builds/<id>/coverage_rules.parquet`. Every set needs a rule.
 
+Silver writes every claim that a publisher makes per image, as synsets, in
+`coverage/<split>.parquet`. It does not read the rules, so a change of a rule rebuilds no
+silver.
+
+| Set | Publisher field | Claim |
+| --- | --- | --- |
+| lvis | `neg_category_ids` | absent |
+| lvis | `not_exhaustive_category_ids` | partial |
+| lvis | a category with a box on the image, and in neither list | exhaustive |
+| open_images | a verified image label with confidence 1 | exhaustive |
+| open_images | a verified image label with confidence 0 | absent |
+| open_images | a group-of box | partial |
+| coco, coco_wholebody | a crowd box | partial |
+
+Two categories on one synset give one claim: partial, then exhaustive, then absent. A
+claim on a category without a synset drops, and the run metadata counts it. The check
+`coverage_is_valid` blocks on a bad claim. The check `absent_classes_have_no_box` warns
+on a box of a class that the publisher claims absent.
+
+A reader resolves a claim in this order: the claim of the image, then the rule of the
+set, else unknown. Gold and the exports do not read the claims yet.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |
@@ -480,6 +502,7 @@ $CV_LAKEHOUSE_ROOT/
     _silver.json                     the current build
     builds/<id>/images/<split>.parquet   one row per image
     builds/<id>/boxes/<split>.parquet    one row per box, XYWH pixels, exact floats
+    builds/<id>/coverage/<split>.parquet one row per claim of the publisher, per image and synset
   silver/<dataset>_embeddings/
     _embeddings.json                 the current build, and the silver build it covers
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id

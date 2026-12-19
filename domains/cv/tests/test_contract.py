@@ -10,7 +10,12 @@ from lakehouse_cv.contract.gold_tables import (
     GOLD_TABLES,
 )
 from lakehouse_cv.contract.manifests import CvBronzeManifest
-from lakehouse_cv.contract.silver_tables import BOX_SCHEMA, IMAGE_SCHEMA, SILVER_TABLES
+from lakehouse_cv.contract.silver_tables import (
+    BOX_SCHEMA,
+    COVERAGE_SCHEMA,
+    IMAGE_SCHEMA,
+    SILVER_TABLES,
+)
 
 # A manifest as bronze wrote it before core took over the bronze asset.
 BRONZE_MANIFEST_OF_RELEASE_0_2 = {
@@ -46,5 +51,6 @@ def test_the_specs_hold_the_schemas_that_the_layers_write() -> None:
     gold = {table.name: table.schema for table in GOLD_TABLES}
     assert silver["images"] is IMAGE_SCHEMA
     assert silver["boxes"] is BOX_SCHEMA
+    assert silver["coverage"] is COVERAGE_SCHEMA
     assert gold["images"] is GOLD_IMAGE_SCHEMA
     assert gold["boxes"] is GOLD_BOX_SCHEMA

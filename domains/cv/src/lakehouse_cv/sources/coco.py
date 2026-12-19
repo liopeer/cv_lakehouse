@@ -26,6 +26,7 @@ from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.sources.base import BoxAttributeSource, BronzeSource, RawImage
 from lakehouse_cv.sources.coco_json import (
     RawImageObjectDetectionInput,
+    build_crowd_coverage,
     build_crowd_flagged_box,
     read_coco_json,
 )
@@ -139,19 +140,19 @@ class CocoSource(BronzeSource, BoxAttributeSource):
             annotation_fields=("category_id", "bbox", "iscrowd"),
         )
         for image, image_annotations in coco_json.iter_images_with_annotations():
+            boxes = tuple(
+                build_crowd_flagged_box(
+                    annotation=annotation,
+                    source_class=coco_json.class_name_by_id[annotation["category_id"]],
+                )
+                for annotation in image_annotations
+            )
             yield RawImage(
                 file_name=image["file_name"],
                 width=int(image["width"]),
                 height=int(image["height"]),
-                boxes=tuple(
-                    build_crowd_flagged_box(
-                        annotation=annotation,
-                        source_class=coco_json.class_name_by_id[
-                            annotation["category_id"]
-                        ],
-                    )
-                    for annotation in image_annotations
-                ),
+                boxes=boxes,
+                coverage=build_crowd_coverage(boxes),
             )
 
 
