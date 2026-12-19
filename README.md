@@ -523,6 +523,37 @@ Gold changes with every correction, and a benchmark must not. The asset
 
 Run the asset by hand, when a round of corrections is done.
 
+### Exports
+
+An export samples gold for one spec, and writes a COCO JSON file per split. The spec
+lives in the deployment settings. See [ADR 0027](docs/adr/0027-export-specs-and-releases.md).
+
+| Asset | Partition | Output |
+| --- | --- | --- |
+| `exports/build` | One per spec | `exports/<spec>/builds/<id>/{test,val,train}.json` and `_export.json` |
+| `exports/release` | One per spec | `exports/<spec>/releases/rNNNN/`, with `_release.json` and `diff.json` |
+
+- `exports/build` reads `config/export_specs`, `config/classes`, `config/trust` and the
+  gold groups of the spec. Equal inputs give the same build id and the same bytes.
+- Each image holds the LVIS fields `neg_category_ids` and
+  `not_exhaustive_category_ids`.
+- `file_name` is the image path relative to the lake root. `coco_url` holds the full
+  location, and `info.lake_root` holds the root. An export copies no image.
+- Too few eligible images fail the build. The error names the split, the group and
+  the count.
+- `exports/release` copies the files of the recorded build to the next number. It pins
+  each file, and writes a diff against the last release.
+- A build with the rows of the last release skips the release.
+- The check `export_releases_are_unchanged` verifies every checksum of every release.
+- The releases run in the pool `export_release`. Set its limit once, so that two
+  releases never take the same number:
+
+```bash
+dagster instance concurrency set export_release 1
+```
+
+Run both assets by hand, partition by partition.
+
 ### The gold API
 
 A read only HTTP API serves gold, so a consumer needs no access to the lake files.

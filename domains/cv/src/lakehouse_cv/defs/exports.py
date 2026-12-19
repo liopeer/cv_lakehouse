@@ -7,6 +7,7 @@
 # Dagster resolves the resource annotations at runtime, so this module must not
 # postpone its annotations.
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import dagster as dg
@@ -30,9 +31,18 @@ from lakehouse_cv.transforms.export_build import (
     build_export,
     list_export_groups,
 )
+from lakehouse_cv.transforms.export_release import (
+    IdenticalExportReleaseError,
+    find_changed_export_release_files,
+    write_export_release,
+)
 from lakehouse_cv.transforms.settings_builds import read_settings_build
 
 EXPORT_BUILD_KEY = dg.AssetKey(["exports", "build"])
+EXPORT_RELEASE_KEY = dg.AssetKey(["exports", "release"])
+# The pool serializes the releases, so that two runs never take the same number. An
+# unconfigured pool has no limit: set it with `dagster instance concurrency set`.
+EXPORT_RELEASE_POOL = "export_release"
 
 # Bump this when the rules of the export change.
 EXPORT_LOGIC_VERSION = "1"
@@ -113,4 +123,68 @@ def exports_build(
     )
 
 
-defs = dg.Definitions(assets=[exports_build])
+@dg.asset(
+    key=EXPORT_RELEASE_KEY,
+    partitions_def=EXPORT_SPEC_PARTITIONS,
+    deps=[EXPORT_BUILD_KEY],
+    group_name="exports",
+    kinds={"exports", "json"},
+    pool=EXPORT_RELEASE_POOL,
+    description=(
+        "A frozen copy of an export build under exports/<spec>/releases/rNNNN/, with "
+        "a diff against the last release. A run skips when the rows are those of the "
+        "last release. Run it by hand, before a training run."
+    ),
+    # A build with the rows of the last release skips the step. See ADR 0017.
+    output_required=False,
+)
+def exports_release(
+    context: dg.AssetExecutionContext, lake: CvLakeResource
+) -> Iterator[dg.MaterializeResult]:
+    spec_name = context.partition_key
+    try:
+        manifest = write_export_release(
+            paths=lake.paths,
+            spec_name=spec_name,
+            build_id=read_upstream_partition_build_id(
+                context=context, key=EXPORT_BUILD_KEY, partition=spec_name
+            ),
+            created_at=datetime.now(tz=UTC),
+        )
+    except IdenticalExportReleaseError as error:
+        context.log.info(str(error))
+        return
+    yield dg.MaterializeResult(
+        metadata={
+            "release": manifest.release,
+            "release_dir": str(
+                lake.paths.export_release_dir(spec=spec_name, release=manifest.release)
+            ),
+            "build_id": manifest.build.build_id,
+            "fingerprint": manifest.build.fingerprint,
+            "num_files": len(manifest.files),
+            **{
+                f"num_images_{split.value}": counts.images
+                for split, counts in manifest.build.splits.items()
+            },
+        }
+    )
+
+
+@dg.asset_check(
+    asset=EXPORT_RELEASE_KEY,
+    name="export_releases_are_unchanged",
+    description="Every file of every export release has the checksum that it pins.",
+    blocking=True,
+)
+def export_releases_are_unchanged(lake: CvLakeResource) -> dg.AssetCheckResult:
+    changed = find_changed_export_release_files(lake.paths)
+    return dg.AssetCheckResult(
+        passed=not changed, metadata={"changed_files": changed[:10]}
+    )
+
+
+defs = dg.Definitions(
+    assets=[exports_build, exports_release],
+    asset_checks=[export_releases_are_unchanged],
+)
