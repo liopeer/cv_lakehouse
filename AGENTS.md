@@ -102,7 +102,6 @@ so bronze decides nothing about the content.
 
 A source lists its files in `published_files`. It holds no download code.
 
-
 ## Commands
 
 Use the Makefile. Do not call `uv run`, `ruff`, `pyrefly` or `pytest` directly.
