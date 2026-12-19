@@ -142,6 +142,35 @@ def test_a_new_role_replaces_the_role_tag_and_the_loaded_split() -> None:
     ) == [("test",)]
 
 
+def test_a_new_role_keeps_the_review_tag_of_a_curator() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    session = db_manager.persistent_session()
+    session.execute(
+        text(
+            """
+            insert into sampletaglinktable (sample_id, tag_id)
+            select :image, tag_id from lakehouse_sync.review_tag
+            """
+        ),
+        {"image": IMAGE_B},
+    )
+    session.commit()
+    client.image_roles = ("train", "test")
+
+    _sync(client)
+
+    tags = _fetch(
+        f"""
+        select tag.name from sampletaglinktable link
+        join tag using (tag_id)
+        where link.sample_id = '{IMAGE_B}'
+        order by 1
+        """
+    )
+    assert tags == [(sync.REVIEW_TAG,), ("role/test",)]
+
+
 def test_the_crop_vectors_come_for_the_studio_classes_only() -> None:
     client = FakeGoldClient()
     _sync(client)
@@ -658,6 +687,12 @@ def test_a_read_only_dataset_erases_an_edit_on_the_next_sync() -> None:
     read_only_box = derive_read_only_sample_id(dataset="lvis", key=GOLD_BOX_1)
     curator.move_box(box_id=read_only_box, x=30, y=30, width=5, height=5)
     curator.delete_box(BOX_2)
+
+    sync_every_group(client=client, image_base=IMAGE_BASE, read_only_sets=None)
+
+    boxes = _fetch_boxes()
+    assert boxes[read_only_box] == ("baby.n.01", 1, 2, 3, 4)
+    curator.delete_box(read_only_box)
 
     sync_every_group(client=client, image_base=IMAGE_BASE, read_only_sets=None)
 
