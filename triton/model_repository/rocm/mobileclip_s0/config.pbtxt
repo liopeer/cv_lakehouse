@@ -4,6 +4,11 @@
 name: "mobileclip_s0"
 backend: "python"
 max_batch_size: 0
+# The client reads this, and keys the vectors by it. Bump it when the resize changes.
+parameters {
+  key: "preprocessing"
+  value: { string_value: "pillow-torchvision-1" }
+}
 parameters {
   key: "batch_size"
   value: { string_value: "64" }
