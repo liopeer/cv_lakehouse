@@ -19,6 +19,7 @@ from lakehouse_cv.contract.silver_tables import (
     COVERAGE_SCHEMA,
     IMAGE_SCHEMA,
     ROWS_PER_ROW_GROUP,
+    BoxOrigin,
     SilverImage,
     boxes_file,
     coverage_file,
@@ -104,9 +105,9 @@ def write_split(
                         "h": box.h,
                         "confidence": box.confidence,
                         **box.attrs,
-                        "origin": box.origin,
-                        "is_class_corrected": box.is_class_corrected,
-                        "is_geometry_corrected": box.is_geometry_corrected,
+                        "origin": BoxOrigin.SOURCE,
+                        "is_class_corrected": False,
+                        "is_geometry_corrected": False,
                     }
                 )
             for claim in image.coverage:
