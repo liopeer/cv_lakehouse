@@ -146,7 +146,9 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
             crop_embeddings_build_id=read_optional_upstream_build_id(
                 context=context, key=CROP_EMBEDDINGS_KEY
             ),
-            curated_build_id=read_upstream_build_id(context=context, key=CURATED_KEY),
+            curated_build_id=read_optional_upstream_build_id(
+                context=context, key=CURATED_KEY
+            ),
         )
         try:
             build = build_gold_group(
