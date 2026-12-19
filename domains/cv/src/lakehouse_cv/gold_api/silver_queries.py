@@ -14,6 +14,7 @@ one sorted file.
 from __future__ import annotations
 
 import hashlib
+import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,10 @@ class ServedSilverSet(BaseModel):
     image_files_build_id: str
 
 
+class SilverBuildChangedError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class SilverViewFiles:
     images: str
@@ -101,29 +106,32 @@ class SilverPage:
     next_after: str | None
 
 
+def find_served_silver_set(*, paths: CvLakePaths, name: str) -> ServedSilverSet | None:
+    """Find a set with a silver build and a build of its image files."""
+    if name not in SOURCE_BY_NAME:
+        return None
+    manifest_path = paths.silver_dir(name) / SILVER_MANIFEST
+    image_source = IMAGE_SOURCE_BY_DATASET[name]
+    media_path = paths.media_dir("image_files") / image_source / MEDIA_MANIFEST
+    if not (manifest_path.exists() and media_path.exists()):
+        return None
+    return ServedSilverSet(
+        dataset=name,
+        build_id=read_manifest(path=manifest_path, model=SilverManifest).build_id,
+        group=PIXEL_GROUP_BY_DATASET[name].value,
+        image_source=image_source,
+        image_files_build_id=read_manifest(
+            path=media_path, model=MediaManifest
+        ).build_id,
+    )
+
+
 def list_served_silver_sets(paths: CvLakePaths) -> list[ServedSilverSet]:
-    """List each set whose silver and image files have a build."""
-    served = []
-    for name in sorted(SOURCE_BY_NAME):
-        manifest_path = paths.silver_dir(name) / SILVER_MANIFEST
-        image_source = IMAGE_SOURCE_BY_DATASET[name]
-        media_path = paths.media_dir("image_files") / image_source / MEDIA_MANIFEST
-        if not (manifest_path.exists() and media_path.exists()):
-            continue
-        served.append(
-            ServedSilverSet(
-                dataset=name,
-                build_id=read_manifest(
-                    path=manifest_path, model=SilverManifest
-                ).build_id,
-                group=PIXEL_GROUP_BY_DATASET[name].value,
-                image_source=image_source,
-                image_files_build_id=read_manifest(
-                    path=media_path, model=MediaManifest
-                ).build_id,
-            )
-        )
-    return served
+    return [
+        served
+        for name in sorted(SOURCE_BY_NAME)
+        if (served := find_served_silver_set(paths=paths, name=name)) is not None
+    ]
 
 
 class SilverViewCache:
@@ -133,7 +141,8 @@ class SilverViewCache:
         self._store = store
         self._paths = CvLakePaths(store.root)
         self._cache_dir = cache_dir
-        self._lock = threading.Lock()
+        self._locks_lock = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
 
     def locate(self, served: ServedSilverSet) -> SilverViewFiles:
         digest = hashlib.sha256(served.model_dump_json().encode("utf-8")).hexdigest()[
@@ -143,19 +152,38 @@ class SilverViewCache:
         files = SilverViewFiles(
             images=str(target / "images.parquet"), boxes=str(target / "boxes.parquet")
         )
-        with self._lock:
-            if not (target / "done").exists():
-                target.mkdir(parents=True, exist_ok=True)
-                self._write_view(served=served, files=files)
-                (target / "done").touch()
+        if target.exists():
+            return files
+        # One lock per view: a long join of one set blocks no other set.
+        with self._locks_lock:
+            lock = self._locks.setdefault(target.name, threading.Lock())
+        with lock:
+            if not target.exists():
+                partial = self._cache_dir / f".{target.name}.partial"
+                shutil.rmtree(partial, ignore_errors=True)
+                partial.mkdir(parents=True)
+                self._write_view(served=served, target_dir=partial)
+                partial.rename(target)
+                self._remove_stale_views(served=served, kept=target)
         return files
 
-    def _write_view(self, *, served: ServedSilverSet, files: SilverViewFiles) -> None:
+    def _remove_stale_views(self, *, served: ServedSilverSet, kept: Path) -> None:
+        # A request that still reads an old file keeps it open, so this is safe.
+        for stale in self._cache_dir.glob(f"{served.dataset}-*"):
+            if stale != kept:
+                shutil.rmtree(stale, ignore_errors=True)
+
+    def _write_view(self, *, served: ServedSilverSet, target_dir: Path) -> None:
         paths = self._paths
         silver = read_manifest(
             path=paths.silver_dir(served.dataset) / SILVER_MANIFEST,
             model=SilverManifest,
         )
+        if silver.build_id != served.build_id:
+            raise SilverBuildChangedError(
+                f"Silver {served.dataset} changed to build {silver.build_id} "
+                f"during the request for build {served.build_id}."
+            )
         bronze = read_manifest(
             path=paths.bronze_dir(served.image_source) / BRONZE_MANIFEST,
             model=CvBronzeManifest,
@@ -184,6 +212,9 @@ class SilverViewCache:
             )
         )
         with self._store.duckdb() as connection:
+            # The default spill directory is under the working directory, which the
+            # image does not let the API write. Open Images spills.
+            connection.execute(query=f"set temp_directory = '{target_dir / 'spill'}'")
             connection.register("split_roots", split_roots)
             # One set can hold the same bytes twice. The view keeps the copy with the
             # strictest role, as gold does. A silver image without a file is left out.
@@ -215,7 +246,7 @@ class SilverViewCache:
             )
             connection.execute(
                 query="copy (select * from kept order by image_key) to $path",
-                parameters={"path": files.images},
+                parameters={"path": str(target_dir / "images.parquet")},
             )
             connection.execute(
                 query="""
@@ -233,7 +264,7 @@ class SilverViewCache:
                         str(boxes_file(build_dir=silver_dir, split=split))
                         for split in silver.splits
                     ],
-                    "path": files.boxes,
+                    "path": str(target_dir / "boxes.parquet"),
                 },
             )
 

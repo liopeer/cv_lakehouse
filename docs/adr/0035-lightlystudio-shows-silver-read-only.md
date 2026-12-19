@@ -31,7 +31,8 @@ image needs a key too.
 4. A silver box has no members. The view serves `members` empty, so a reader of gold
    reads a view in the same schema.
 5. The API joins a silver build with its image files once, into a local directory, and
-   pages from that file. The directory is a cache and holds no pin.
+   pages from that file. The directory is a cache and holds no pin. A new view of a
+   set deletes the view of its older build.
 6. The sample id of a read-only image is the md5 of `READONLY/<set>/<image key>`, and
    of a read-only box the md5 of `READONLY/<set>/<box id>`, each written as a UUID. This
    replaces the key in ADR 0028 rule 35.
@@ -44,5 +45,6 @@ image needs a key too.
 
 - The first request of a silver build after a new build takes the time of one join.
   Open Images has about 2M images.
+- The view of Open Images takes about 2.5 GB of local disk, mostly its boxes.
 - A silver set shows its own class list. LVIS shows about 1200 classes.
 - The same image in a read-only dataset and in a gold dataset has two samples.
