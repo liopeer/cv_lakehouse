@@ -354,7 +354,7 @@ files. See [ADR 0025](docs/adr/0025-settings-live-in-the-deployment-repo.md).
 
 | File | Asset | Content |
 | --- | --- | --- |
-| `trust.yaml` | `config/trust` | The rank of each set per class subtree, and the IoU thresholds of the merge. |
+| `trust.yaml` | `config/trust` | The rank of each set per class subtree, the IoU thresholds of the merge, and the embedding check of an uplift. |
 | `studio.yaml` | `config/studio` | The classes that LightlyStudio shows. |
 | `export_specs/<spec>.yaml` | `config/export_specs`, one partition per spec | One export. |
 
@@ -375,7 +375,8 @@ The asset `config/class_embeddings` embeds each class as text with the MobileCLI
 encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class with a gloss
 also gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class
 and prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. A new build
-fails when the Triton server does not answer. No export reads it.
+fails when the Triton server does not answer. No export reads it. The gold groups read
+it to check an uplift.
 
 ### The datasets
 
@@ -417,6 +418,10 @@ rules, the trust and the image files. See
 - A box keeps its synset. The exports collapse the synsets to their targets.
 - `members` lists the silver boxes of a merged box, and `contested` marks a box that a
   more trusted set does not confirm.
+- A box takes a finer class of a member only when its crop vector agrees. The finer
+  class passes at a cosine of at most `embedding_uplift_margin` below the coarse class.
+  A failed candidate writes the finding `uplift_rejected_by_embedding`. See
+  [ADR 0030](docs/adr/0030-uplift-needs-embedding-agreement.md).
 - The role of an image is the strictest role of its silver copies: test, then val, then
   train. `source_roles` keeps the role of each copy.
 - Gold holds no flagged box. A crowd box, a depiction and a region the annotators
@@ -441,7 +446,10 @@ duckdb -c "select resolution, count(*)
 A build writes `gold/<group>/builds/<id>/`, named by a digest of the code version and
 the builds of the inputs, and then replaces `gold/<group>/_gold.json`. A group needs
 the silver of its sets, `config/trust`, `config/classes`, `config/coverage_rules` and
-`media/image_files/<source>`. A lake that holds only some
+`media/image_files/<source>`. It reads `config/class_embeddings` and
+`media/crop_embeddings` when they have a build. Without them, every uplift happens
+unchecked. The metadata `embedding_check` counts each outcome and gives the quantiles of
+the cosine gap. A lake that holds only some
 sets names them in the run config:
 
 ```yaml

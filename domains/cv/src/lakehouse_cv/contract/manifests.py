@@ -239,6 +239,9 @@ class GoldGroupManifest(BuildManifest):
     coverage_rules_build_id: str
     # The build of media/image_files of each image source of the group.
     image_files_build_ids: dict[str, str]
+    # The builds that the uplift check read. None when the asset had no build.
+    class_embeddings_build_id: str | None = None
+    crop_embeddings_build_id: str | None = None
 
 
 class ReleaseFile(BaseModel):

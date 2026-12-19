@@ -4,6 +4,7 @@
 #
 """Build gold/coco from a lake written file by file."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,13 +28,17 @@ from lakehouse_cv.transforms.gold_merge_build import (
     GoldGroupInputs,
     ImageCoverage,
     build_gold_group,
+    derive_gold_group_build_id,
 )
+from lakehouse_cv.transforms.uplift_embedding_check import CropKey
 from tests.gold_group_lake import (
     FIXTURE_NAMES,
     GROUP_SETS,
     GroupImage,
     SilverCopy,
     derive_fixture_key,
+    write_class_embeddings,
+    write_crop_embeddings,
     write_group_lake,
 )
 from tests.gold_merge_fixture import GOLD_MERGE_IMAGES, make_box
@@ -347,3 +352,107 @@ def test_the_coverage_of_an_image_knows_only_the_sets_that_hold_it() -> None:
         None
     )
     assert coverage.find_status(dataset="coco", class_name="car.n.01") is None
+
+
+PERSON_VECTOR = [1.0, 0.0]
+BABY_VECTOR = [0.0, 1.0]
+# The COCO person of fixture image 02 wins, and the LVIS baby uplifts it.
+UPLIFT_WINNER = CropKey(
+    sha256=derive_fixture_key("02"), x=100, y=0, width=100, height=100
+)
+
+
+def test_gold_without_class_embeddings_uplifts_unchecked(store: LakeStore) -> None:
+    build = _build(store=store, inputs=write_group_lake(store=store))
+
+    assert build.counts is not None
+    assert build.counts.embedding_check["state"] == "unavailable"
+    assert build.counts.embedding_check["unchecked"] == 1
+    assert build.manifest.class_embeddings_build_id is None
+
+
+def test_gold_keeps_the_coarse_class_when_the_crop_disagrees(store: LakeStore) -> None:
+    inputs = replace(
+        write_group_lake(store=store),
+        class_embeddings_build_id=write_class_embeddings(
+            store=store,
+            class_vectors={"person.n.01": PERSON_VECTOR, "baby.n.01": BABY_VECTOR},
+        ),
+        crop_embeddings_build_id=write_crop_embeddings(
+            store=store, crop_vectors={UPLIFT_WINNER: [0.95, 0.05]}
+        ),
+    )
+
+    build = _build(store=store, inputs=inputs)
+
+    boxes = {
+        row["box_id"]: row for row in _read(store=store, build=build, table="boxes")
+    }
+    assert boxes["02-c"]["class_name"] == "person.n.01"
+    assert boxes["02-c"]["resolution"] == BoxResolution.MATCHED.value
+    findings = [
+        row
+        for row in _read(store=store, build=build, table="findings")
+        if row["check"] == FindingCheck.UPLIFT_REJECTED_BY_EMBEDDING.value
+    ]
+    assert [(row["image_key"], row["box_id"]) for row in findings] == [
+        (UPLIFT_WINNER.sha256, "02-c")
+    ]
+    assert build.counts is not None
+    summary = build.counts.embedding_check
+    assert (summary["state"], summary["checked"], summary["rejected"]) == ("on", 1, 1)
+    assert summary["gap_quantiles"]["p50"] < -0.03
+    assert build.manifest.crop_embeddings_build_id == "crops1"
+
+
+def test_gold_uplifts_when_the_crop_agrees(store: LakeStore) -> None:
+    inputs = replace(
+        write_group_lake(store=store),
+        class_embeddings_build_id=write_class_embeddings(
+            store=store,
+            class_vectors={"person.n.01": PERSON_VECTOR, "baby.n.01": BABY_VECTOR},
+        ),
+        crop_embeddings_build_id=write_crop_embeddings(
+            store=store, crop_vectors={UPLIFT_WINNER: [0.3, 0.7]}
+        ),
+    )
+
+    build = _build(store=store, inputs=inputs)
+
+    boxes = {
+        row["box_id"]: row for row in _read(store=store, build=build, table="boxes")
+    }
+    assert boxes["02-c"]["class_name"] == "baby.n.01"
+    assert build.counts is not None
+    assert build.counts.embedding_check["accepted"] == 1
+
+
+def test_gold_without_crop_embeddings_counts_the_missing_vector(
+    store: LakeStore,
+) -> None:
+    inputs = replace(
+        write_group_lake(store=store),
+        class_embeddings_build_id=write_class_embeddings(
+            store=store, class_vectors={"person.n.01": PERSON_VECTOR}
+        ),
+    )
+
+    build = _build(store=store, inputs=inputs)
+
+    assert build.counts is not None
+    assert build.counts.embedding_check["skipped_no_crop_vector"] == 1
+
+
+def test_the_embedding_builds_enter_the_gold_build_id(store: LakeStore) -> None:
+    inputs = write_group_lake(store=store)
+
+    ids = {
+        derive_gold_group_build_id(code_version="test", inputs=variant)
+        for variant in (
+            inputs,
+            replace(inputs, class_embeddings_build_id="text1"),
+            replace(inputs, crop_embeddings_build_id="crops1"),
+        )
+    }
+
+    assert len(ids) == 3
