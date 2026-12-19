@@ -5,6 +5,7 @@
 """The export assets materialize person_head on a lake of two gold groups."""
 
 import json
+from collections.abc import Collection
 from pathlib import Path
 
 import dagster as dg
@@ -41,7 +42,11 @@ def export_lake(tmp_path: Path) -> CvLakeResource:
 
 
 def _record_upstream_builds(
-    *, instance: dg.DagsterInstance, lake: CvLakeResource, inputs: ExportInputs
+    *,
+    instance: dg.DagsterInstance,
+    lake: CvLakeResource,
+    inputs: ExportInputs,
+    groups: Collection[str] | None = None,
 ) -> None:
     """Materialize stand-ins that report the builds that the fixture wrote."""
     builds = {
@@ -50,6 +55,7 @@ def _record_upstream_builds(
         **{
             GOLD_GROUP_KEYS[PixelGroup(group)]: build_id
             for group, build_id in inputs.gold_build_ids.items()
+            if groups is None or group in groups
         },
     }
 
@@ -115,6 +121,10 @@ def test_the_export_build_materializes_person_head(
 def test_the_export_build_fails_without_a_gold_build(
     dagster_instance: dg.DagsterInstance, export_lake: CvLakeResource
 ) -> None:
+    inputs = write_export_lake(root=export_lake.paths.root)
+    _record_upstream_builds(
+        instance=dagster_instance, lake=export_lake, inputs=inputs, groups=["coco"]
+    )
     dagster_instance.add_dynamic_partitions(
         partitions_def_name=config_settings.EXPORT_SPEC_PARTITIONS_NAME,
         partition_keys=[SPEC],
@@ -129,6 +139,12 @@ def test_the_export_build_fails_without_a_gold_build(
     )
 
     assert not result.success
+    failure = next(
+        event
+        for event in result.all_events
+        if event.event_type == dg.DagsterEventType.STEP_FAILURE
+    )
+    assert "gold/open_images has no build" in str(failure.step_failure_data.error)
 
 
 def test_the_export_release_publishes_once_per_change(

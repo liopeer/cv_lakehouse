@@ -67,7 +67,7 @@ engines on the first start. See [triton/README.md](triton/README.md).
 | --- | --- | --- |
 | bronze | the raw dataset, complete, as published, pinned | download it, or link a complete copy |
 | silver | one dataset, normalised | two Parquet files per split, on WordNet synsets, and two of vectors |
-| gold | every dataset in one table set | two Parquet files per dataset and split, with a role |
+| gold | the sets on the same pixels, merged by trust | four Parquet files per pixel group, keyed by the sha256 of each image |
 
 Bronze pins every file that a dataset publishes, in the layout of a manual download. It
 downloads the files or links a complete copy, and verifies each file against its size
@@ -75,7 +75,7 @@ and checksum. See [Bronze](#bronze) below. Silver keeps
 every box on the synset of its category. A consumer picks the classes it wants, so a new
 class costs a silver rebuild, not a download. A silver rebuild reads no network.
 
-Gold is the union of every silver dataset on disk. See [Gold](#gold) below.
+Gold merges the sets of each pixel group. See [Gold](#gold) below.
 
 The plan changes this model. [ADR 0021](docs/adr/0021-the-layers-hold-annotations.md)
 gives each layer one job:
@@ -112,7 +112,7 @@ A run writes a new build under `builds/`, checks every box, and only then replac
 `_silver.json`, which names the build. A run that fails leaves the last good build in
 place. Silver keeps the current build and the one before it.
 
-The id of a build digests the code version and the inputs: bronze and the event files
+The id of a build digests the code version and the inputs: bronze and the classes
 for silver, the silver build for the embeddings, and the silver builds for gold. A run
 on the same inputs writes nothing. Each asset reports its build id to Dagster as its
 data version, and the asset downstream reads that build by its id. See
@@ -144,36 +144,13 @@ for a query and for training.
 
 ### Corrections in silver
 
-The plan replaces this fold. A later record makes the edits their own annotation set,
-`silver/curated`, which feeds the merge in gold.
+Silver folds no edit of a curator. The edits and the reviews become their own
+annotation set, `silver/curated`, which feeds the merge in gold. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
-Silver folds every [event file](#corrections) of its dataset over the normalised source.
-Bronze stays as published. Silver keeps the latest event of each box, in the order of
-the files and then of the log, and compares it with the source box:
-
-| The latest event | Silver |
-| --- | --- |
-| holds another label | takes the class. The box keeps its exact float coordinates |
-| holds another box, in whole pixels | takes the whole pixels of LightlyStudio, clipped to the image |
-| is a tombstone | drops the box, and counts it under `dropped_reasons` as `studio_deleted` |
-| names a box that the source does not hold | adds it, under the id that LightlyStudio gave it |
-| equals the source box, rounded to whole pixels | changes nothing |
-
-- Three columns say what happened to a box: `origin` is `source` or `studio`, and
-  `is_class_corrected` and `is_geometry_corrected` mark a change.
-- A corrected box keeps its `attr_*` grades and its `source_class`. A drawn box has
-  neither.
-- A label is a synset of `config/classes`, or a label from before the synsets: `face`,
-  `license_plate`, `head`, `person`, `text` and `other`. Any other label becomes
-  `other.n.01`, and `source_class` carries the label.
-- A label that names the class of the box, or an `is_a` ancestor of it, changes
-  nothing. Gold shows a `man.n.01` box as `person.n.01`.
-- The check `corrections_are_applied` lists such labels, and the events that found no
-  image. It warns and never blocks.
-- `_silver.json` names the last log entry that silver folded, and `_gold.json` copies it.
-  The sync leaves a box that a curator edited after that entry.
-
-A new event file marks silver stale. Rebuild silver and gold by hand.
+- The columns `origin`, `is_class_corrected` and `is_geometry_corrected` stay until gold
+  merges `silver/curated`. They hold `source`, false and false.
+- `last_event` in `_silver.json` stays null.
 
 ### Flagged boxes
 
@@ -190,8 +167,8 @@ run logs it under `dropped_reasons`.
 
 ### Embeddings
 
-The plan replaces these assets with the media vectors, see [Media](#media). Gold and the
-gold API read the silver embeddings until the next milestone switches them to media.
+The plan replaces these assets with the media vectors, see [Media](#media). The gold API
+reads the media vectors already.
 
 The asset `silver/<dataset>_embeddings` embeds the current silver build. Every image gets
 one MobileCLIP-S0 vector, and so does every box, cropped to its own pixels. The vectors
@@ -285,7 +262,7 @@ bronze and the decision CSV files in `domains/cv/src/lakehouse_cv/config/`:
 | `source_class_map.csv` | the synset of each category of a source. LVIS names its own synsets. |
 | `custom_classes.csv` | the classes that WordNet lacks, each with one WordNet parent |
 | `part_of_edges.csv` | a part inside a parent box, such as a face inside a head |
-| `target_classes.csv` | the classes that gold holds |
+| `target_classes.csv` | the default classes of LightlyStudio |
 | `coverage_rules.csv` | what a missing box means, per set and class. See [Coverage](#coverage). |
 
 A category without a row falls to `other.n.01`. Silver keeps the box, and the check
@@ -304,8 +281,8 @@ A `part_of` edge names a part box that lies inside a parent box. The edges:
 | `wheel.n.01` | `bicycle.n.01` |
 
 An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
-`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. The
-gold groups check the parts, see [The gold groups](#the-gold-groups).
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
+asset reads the edges yet. A later change checks the parts in gold.
 
 The asset `config/classes` fails when an edge names a name that is not a class. It
 also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
@@ -352,8 +329,7 @@ claim on a category without a synset drops, and the run metadata counts it. The 
 on a box of a class that the publisher claims absent.
 
 A reader resolves a claim in this order: the claim of the image, then the rule of the
-set, else unknown. The gold groups join the claims of their sets per image. See
-[The gold groups](#the-gold-groups).
+set, else unknown. Gold joins the claims of its sets per image. See [Gold](#gold).
 
 ### Settings
 
@@ -405,62 +381,9 @@ them can enforce its own licence rule.
 
 ### Gold
 
-Gold joins the silver datasets into one table set. A consumer reads gold and no silver.
-Gold is a pure function of silver and the classes: it reads no earlier gold, no clock
-and no setting, so a rebuild from the same inputs gives the same rows.
-
-- Gold holds a box when a target class is its synset or an `is_a` ancestor of it. The
-  box carries the nearest such target in `class_name`: a `man.n.01` box is
-  `person.n.01` in gold. A tie takes the lowest name.
-- Gold holds no box of another class, and no image without a box.
-
-- A row carries `image_id` or `box_id`, the dataset, the split and a role.
-- A role is `train`, `val` or `test`. Each source maps its own split names onto the
-  roles in `DatasetSpec.split_roles`.
-- Gold holds no flagged box. A crowd box, a depiction and a region the annotators
-  rejected stay in silver.
-- `image_path` is relative to the lake root, so gold names a pixel on any machine. A pixel
-  of a copy that bronze links from outside the lake keeps its absolute path or URL.
-- Gold copies no embedding. The vectors stay in the embeddings assets.
-
-| Dataset | Split | Role |
-| --- | --- | --- |
-| open_images | train, validation, test | train, val, test |
-| wider_face | train, val | train, val |
-| pp4av | test, fisheye | test, test |
-| coco | train, val | train, val |
-| lvis | train, val | train, val |
-| coco_wholebody | train, val | train, val |
-| textocr | train, val | train, val |
-| hiertext | train, validation, test | train, val, test |
-
-Gold has no versions. A build writes a new directory under `gold/builds/`, named by a
-digest of the code version and the silver builds, and then replaces `_gold.json`, which
-names the current build. A reader takes the
-build from `_gold.json`, so it never sees a half written build. Gold keeps the current
-build and the one before it. `_gold.json` also names the silver build of each dataset.
-
-```bash
-build=$(jq -r .build_id "$CV_LAKEHOUSE_ROOT/gold/_gold.json")
-duckdb -c "select dataset, role, class_name, count(*)
-           from read_parquet('$CV_LAKEHOUSE_ROOT/gold/builds/$build/boxes/*/*.parquet')
-           group by all"
-```
-
-Gold joins every registered dataset, and a dataset with no silver fails the run. A lake
-that holds only some datasets names them in the run config of `gold/current`:
-
-```yaml
-ops:
-  gold__current:
-    config:
-      datasets: [pp4av]
-```
-
-### The gold groups
-
-The assets `gold/<group>` merge the sets of each pixel group by trust. They replace
-`gold/current` once the gold API, the eval releases and the sync read them. See
+The assets `gold/<group>` merge the sets of each pixel group by trust. A consumer
+reads gold and no silver. Gold is a pure function of silver, the classes, the coverage
+rules, the trust and the image files. See
 [ADR 0026](docs/adr/0026-gold-is-the-trust-merge.md).
 
 | Group | Sets |
@@ -478,6 +401,12 @@ The assets `gold/<group>` merge the sets of each pixel group by trust. They repl
 - A box keeps its synset. The exports collapse the synsets to their targets.
 - `members` lists the silver boxes of a merged box, and `contested` marks a box that a
   more trusted set does not confirm.
+- The role of an image is the strictest role of its silver copies: test, then val, then
+  train. `source_roles` keeps the role of each copy.
+- Gold holds no flagged box. A crowd box, a depiction and a region the annotators
+  rejected stay in silver.
+- `image_path` is relative to the lake root, so gold names a pixel on any machine.
+- Gold copies no vector. The gold API serves the vectors of the media assets.
 
 | File | Rows |
 | --- | --- |
@@ -493,8 +422,10 @@ duckdb -c "select resolution, count(*)
            group by all"
 ```
 
-A group needs the silver of its sets, `config/trust`, `config/classes`,
-`config/coverage_rules` and `media/image_files/<source>`. A lake that holds only some
+A build writes `gold/<group>/builds/<id>/`, named by a digest of the code version and
+the builds of the inputs, and then replaces `gold/<group>/_gold.json`. A group needs
+the silver of its sets, `config/trust`, `config/classes`, `config/coverage_rules` and
+`media/image_files/<source>`. A lake that holds only some
 sets names them in the run config:
 
 ```yaml
@@ -507,21 +438,21 @@ ops:
 ### Eval releases
 
 Gold changes with every correction, and a benchmark must not. The asset
-`gold/eval_release` freezes the val and test rows of every dataset under a number.
+`gold/eval_release` freezes the val and test rows of every gold group under a number.
 
-- Each run copies the val and test files of the current gold build to
-  `gold/releases/<number>/`, and writes `_release.json` with the checksum of every file.
+- Each run copies the val and test images of each group, with their boxes and their
+  coverage, to `gold/releases/<number>/<group>/`, and writes `_release.json` with the
+  checksum of every file.
 - A release never changes. The check `releases_are_unchanged` verifies every checksum.
 - The curators keep working on the gold above it. Their fixes to a val or a test row
   reach the next release, and no earlier one.
-- The run fails when the val and test rows are those of the last release.
-- One number covers every dataset, so a benchmark names one release.
-- `_release.json` names the gold code version, and the silver build, the silver code
-  version and the last curator edit of each dataset. A release is the only frozen copy
-  of gold.
+- The run skips when the digest of the sorted rows equals the one of the last release.
+- One number covers every group, so a benchmark names one release.
+- `_release.json` names the build of each group and the silver build of each set.
 - A release holds no vector.
 
-Run the asset by hand, when a round of corrections is done.
+A release before the gold groups holds files per dataset and split. The API serves its
+manifest, and answers 410 for its rows. Run the asset by hand, when a round of corrections is done.
 
 ### Exports
 
@@ -577,26 +508,30 @@ A read only HTTP API serves gold, so a consumer needs no access to the lake file
 
 ```bash
 make api
-curl 'localhost:8000/v1/boxes?dataset=wider_face&role=val&class_name=face.n.01&release=1'
+curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&release=draft'
 ```
 
 | Endpoint | Rows |
 | --- | --- |
-| `/v1/meta` | the gold manifest: the build, the datasets, the splits and their roles, and the model of the vectors |
+| `/v1/meta` | the manifest of every gold group, and the model of the vectors |
 | `/v1/releases`, `/v1/releases/{n}` | the eval releases, each with its files |
-| `/v1/classes` | the target classes of gold, with `class_name` and `display_name`. Empty before gold exists |
+| `/v1/classes` | the classes of the boxes, with `class_name` and `display_name`. Takes `group` |
+| `/v1/studio_classes` | the classes of `config/studio`, else the target classes |
 | `/v1/images` | one per image |
 | `/v1/images/count` | none: `{"count": n}`, the number of images that the filter selects |
 | `/v1/boxes` | one per box |
-| `/v1/embeddings` | `image_id` and the MobileCLIP vector of the image |
+| `/v1/embeddings` | `image_key` and the MobileCLIP vector of the image |
 | `/v1/crop_embeddings` | `box_id` and the MobileCLIP vector of the box crop |
 
 | Parameter | Selects |
 | --- | --- |
-| `dataset`, `split`, `role` | rows of these datasets, splits or roles |
+| `group` | rows of these gold groups |
+| `source` | images that one of these sets holds, and their boxes |
+| `role` | rows of these roles. A box takes the role of its image |
 | `release` | which val and test rows: the number of a release, or `draft` |
-| `class_name` | boxes of these target synsets. Not on `/v1/images` and `/v1/embeddings` |
-| `commercial_use` | rows of the datasets with this licence answer |
+| `class_name` | boxes of these synsets. Not on `/v1/images` and `/v1/embeddings` |
+| `collapse_to` | boxes mapped to the nearest of these synsets up `is_a`. Other boxes are left out |
+| `commercial_use` | rows with this licence answer |
 | `shard`, `num_shards` | the images of one shard, and their boxes and vectors |
 | `limit`, `after` | one page. `limit` is 1000 by default and at most 100000 |
 
@@ -606,14 +541,20 @@ benchmark never moves to other rows without a change on its side. Train rows are
 those of the current gold, and a request with only `role=train` needs no release. The
 vector endpoints serve the draft only.
 
-The shard of an image is the first 32 bits of its `image_id`, modulo `num_shards`. It
+The shard of an image is the first 32 bits of its `image_key`, modulo `num_shards`. It
 never changes, so a consumer that keeps `num_shards` keeps its images. See
-[ADR 0011](docs/adr/0011-gold-serves-stable-shards.md).
+[ADR 0011](docs/adr/0011-gold-serves-stable-shards.md) and
+[ADR 0026](docs/adr/0026-gold-is-the-trust-merge.md).
+
+The vectors come from `media/image_embeddings` and `media/crop_embeddings`, by the
+sha256 of the image and the crop of the box. Before those assets exist, the vector
+endpoints serve no rows. A box that moved after its crop was embedded gets no vector.
 
 A parameter that is given more than once matches any of its values. The rows come in
-the order of their id. A full page carries `next_after`, and the next request sends it
-as `after`. A page of vectors can hold fewer rows than `limit` and still carry it, as an
-id can lack a vector. Read until a page has no `next_after`.
+the order of their key: `image_key` for the images, `box_id` for the boxes. A full page
+carries `next_after`, and the next request sends it as `after`. A page of vectors can
+hold fewer rows than `limit` and still carry it, as a key can lack a vector. Read until
+a page has no `next_after`.
 
 The answer is JSON. With `Accept: application/vnd.apache.arrow.stream` it is an Arrow
 IPC stream in the gold schema, and the cursor is in the `X-Next-After` header.
@@ -680,8 +621,8 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/class_embeddings.parquet  one text vector per class and prompt
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
-  bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
-    _corrections.json            every event file, with its checksum
+  studio/<group>_events/         the edits and reviews of the curators of one gold group
+    _events.json                 every event file, with its checksum and schema version
     events/<chain>/<id>/events.parquet   one immutable event file
   silver/<dataset>/
     _silver.json                     the current build
@@ -701,11 +642,13 @@ $CV_LAKEHOUSE_ROOT/
   media/images/builds/<id>/images.parquet          one row per sha256 of every source
   media/<image|crop>_embeddings/builds/<id>/vectors.parquet   sorted by sha256
   media/near_duplicates/builds/<id>/near_duplicates.parquet  one row per pair
-  gold/
-    _gold.json                       the current build, and its datasets
-    builds/<id>/images/<dataset>/<split>.parquet   one row per image
-    builds/<id>/boxes/<dataset>/<split>.parquet    one row per box
-    releases/<number>/               the frozen val and test files of one release
+  gold/<group>/
+    _gold.json                       the current build, and its inputs
+    builds/<id>/images.parquet       one row per image, by image_key
+    builds/<id>/boxes.parquet        one row per merged box
+    builds/<id>/coverage.parquet     one row per image and claimed class
+    builds/<id>/findings.parquet     one row per finding of the merge
+  gold/releases/<number>/<group>/    the frozen val and test rows of one release
 ```
 
 Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
@@ -719,11 +662,10 @@ dataset. A curator's edit stays until gold holds it.
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
-2. Materialize `bronze/<dataset>_corrections`. It fetches an event file of the edits.
-3. Materialize `silver/<dataset>`, `silver/<dataset>_embeddings`, and then
-   `gold/current`.
-4. The next sync writes gold. The edited boxes stay as the curator left them.
-5. When a round of corrections is done, materialize `gold/eval_release`.
+2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
+3. The next sync writes gold. The edited boxes stay as the curator left them.
+
+Until gold merges `silver/curated`, no edit reaches gold or a release.
 
 ## Bronze
 
@@ -785,28 +727,26 @@ has no box, and neither has some larger face.
 
 A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit.
 The export of [studio/](studio/README.md) publishes the logged edits of a dataset as
-event files, and the asset `bronze/<dataset>_corrections` fetches them. See
-[ADR 0014](docs/adr/0014-curator-edits-are-bronze-events.md).
+event files. The asset `studio/<group>_events` fetches the files of one gold group. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 ```
 
 - An event file is one Parquet file that never changes. It holds one row per edited
-  box: the box as LightlyStudio held it, or a tombstone.
-- Bronze verifies the size and the checksum of a file, and pins them in
-  `_corrections.json`.
+  box: the box as LightlyStudio held it, or a tombstone. Schema version 2 adds reviews.
+- The asset verifies the size, the checksum and the schema version of a file, and pins
+  them in `_events.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
-  fails when the chain breaks, or when the export lists fewer files than bronze holds.
-- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, and
-  silver folds both, so a lost database loses no edit.
+  fails when the chain breaks, or when the export lists fewer files than the asset holds.
+- A new LightlyStudio database starts a new chain. The asset keeps the old chain, so a
+  lost database loses no edit.
+- The data version is a digest of every pinned file.
 - The asset has no upstream asset, so the graph stays acyclic.
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
 Materialize the asset by hand in the UI. Nothing schedules it.
-
-The plan moves the event files out of bronze. A later record feeds them to
-`silver/curated`. The pin rules of ADR 0022 stay.
 
 ## Running it
 
@@ -869,8 +809,8 @@ packages/lakehouse_core/src/lakehouse_core/
   fingerprints.py      the digest behind the code versions
 domains/cv/src/lakehouse_cv/
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
-  sources/           one module per dataset, the registry, and the corrections export
-  transforms/        normalise, apply corrections, embed, write silver, build gold
+  sources/           one module per dataset, the registry, and the studio events export
+  transforms/        normalise, embed, write silver, build gold
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_

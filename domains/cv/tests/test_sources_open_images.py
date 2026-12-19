@@ -5,10 +5,11 @@
 from pathlib import Path
 
 import pytest
+from PIL import Image as PILImage
 from upath import UPath
 
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
-from lakehouse_cv.sources.base import RawCoverage, read_raw_images
+from lakehouse_cv.sources.base import RawCoverage, read_image_sizes, read_raw_images
 from lakehouse_cv.sources.open_images import (
     OpenImagesSource,
     build_image_file_name,
@@ -176,3 +177,15 @@ def test_an_image_without_a_verified_label_claims_nothing(tmp_path: Path) -> Non
         _fixture(tmp_path) / "test-annotations-human-imagelabels-boxable.csv"
     )
     assert labels.build_coverage("ccc") == ()
+
+
+def test_image_sizes_keep_their_order_and_skip_a_missing_file(tmp_path: Path) -> None:
+    sizes = [(30, 20), (10, 40), (64, 64)]
+    paths = []
+    for index, size in enumerate(sizes):
+        path = tmp_path / f"{index}.jpg"
+        PILImage.new(mode="RGB", size=size).save(path)
+        paths.append(UPath(path))
+    paths.insert(1, UPath(tmp_path / "missing.jpg"))
+
+    assert read_image_sizes(paths) == [(30, 20), None, (10, 40), (64, 64)]

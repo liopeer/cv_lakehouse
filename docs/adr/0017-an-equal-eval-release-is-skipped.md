@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0017: An eval release with the files of the last one is skipped
 
-- Status: accepted
+- Status: accepted. The equality of the files is superseded by 0026.
 - Date: 2026-10-19
 
 ## Context
