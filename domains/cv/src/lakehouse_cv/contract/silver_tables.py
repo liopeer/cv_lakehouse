@@ -194,6 +194,93 @@ SILVER_TABLES: tuple[TableSpec, ...] = (
     ),
 )
 
+# The annotation set of the curators. See ADR 0028. Its tables are keyed by the image
+# key, the sha256 of the image bytes, as no split or file name names its images.
+CURATED_DATASET = "curated"
+
+CURATED_BOX_SCHEMA = pa.schema(
+    [
+        pa.field(name="dataset", type=pa.string(), nullable=False),
+        pa.field(name="image_key", type=pa.string(), nullable=False),
+        pa.field(name="box_id", type=pa.string(), nullable=False),
+        pa.field(name="class_name", type=pa.string(), nullable=False),
+        # The label in LightlyStudio.
+        pa.field(name="source_class", type=pa.string()),
+        pa.field(name="x", type=pa.float64(), nullable=False),
+        pa.field(name="y", type=pa.float64(), nullable=False),
+        pa.field(name="w", type=pa.float64(), nullable=False),
+        pa.field(name="h", type=pa.float64(), nullable=False),
+        pa.field(name="origin", type=pa.string(), nullable=False),
+        # The last event of the box: its LightlyStudio dataset, database and box id.
+        pa.field(name="studio_dataset", type=pa.string(), nullable=False),
+        pa.field(name="chain_id", type=pa.string(), nullable=False),
+        pa.field(name="studio_box_id", type=pa.string(), nullable=False),
+        pa.field(name="log_sequence", type=pa.int64(), nullable=False),
+    ]
+)
+
+# A box of another set that a curated box replaces. `box_id` is null for a tombstone.
+SUPERSESSION_SCHEMA = pa.schema(
+    [
+        pa.field(name="image_key", type=pa.string(), nullable=False),
+        pa.field(name="box_id", type=pa.string()),
+        pa.field(name="superseded_box_id", type=pa.string(), nullable=False),
+    ]
+)
+
+CURATED_COVERAGE_SCHEMA = pa.schema(
+    [
+        pa.field(name="dataset", type=pa.string(), nullable=False),
+        pa.field(name="image_key", type=pa.string(), nullable=False),
+        pa.field(name="class_name", type=pa.string(), nullable=False),
+        pa.field(name="status", type=pa.string(), nullable=False),
+    ]
+)
+
+# A box that a curator saw on a reviewed image, and kept.
+CONFIRMATION_SCHEMA = pa.schema(
+    [
+        pa.field(name="image_key", type=pa.string(), nullable=False),
+        pa.field(name="box_id", type=pa.string(), nullable=False),
+    ]
+)
+
+CURATED_TABLES: tuple[TableSpec, ...] = (
+    TableSpec(
+        name="boxes",
+        layer=Layer.SILVER,
+        schema=CURATED_BOX_SCHEMA,
+        key=("box_id",),
+        description="One row per box that a curator edited or drew, and kept.",
+    ),
+    TableSpec(
+        name="supersessions",
+        layer=Layer.SILVER,
+        schema=SUPERSESSION_SCHEMA,
+        key=("image_key", "superseded_box_id"),
+        description="One row per box of another set that a curated box replaces.",
+    ),
+    TableSpec(
+        name="coverage",
+        layer=Layer.SILVER,
+        schema=CURATED_COVERAGE_SCHEMA,
+        key=("image_key", "class_name"),
+        description="One row per class that a curator reviewed on an image.",
+    ),
+    TableSpec(
+        name="confirmations",
+        layer=Layer.SILVER,
+        schema=CONFIRMATION_SCHEMA,
+        key=("image_key", "box_id"),
+        description="One row per box on a reviewed image.",
+    ),
+)
+
+
+def curated_table_file(*, build_dir: UPath, name: str) -> UPath:
+    return build_dir / f"{name}.parquet"
+
+
 # Rows buffered before a row group is written. A large split never lands in memory.
 ROWS_PER_ROW_GROUP = 8192
 
@@ -221,6 +308,8 @@ def crop_embeddings_file(build_dir: UPath, split: str) -> UPath:
 class BoxOrigin:
     # The publisher of the dataset annotated the box.
     SOURCE = "source"
+    # A curator edited or drew the box in LightlyStudio.
+    CURATED = "curated"
 
 
 @dataclass(frozen=True)

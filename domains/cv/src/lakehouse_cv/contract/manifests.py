@@ -27,6 +27,7 @@ CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
+CURATED_MANIFEST = "_curated.json"
 CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 
 
@@ -146,6 +147,20 @@ class SilverManifest(BuildManifest):
     last_event: EventMarker | None = None
     # The build of config/classes that this silver read. None before silver read it.
     classes_build_id: str | None = None
+
+
+class CuratedManifest(BuildManifest):
+    """The annotation set of the curators. See ADR 0028."""
+
+    code_version: str
+    classes_build_id: str
+    # The data version of `studio/<group>_events` that the build folded, by group.
+    event_builds: dict[str, str]
+    # The build of `media/image_files/<source>` that resolved the files of version 1
+    # events, by image source. Empty without a version 1 event.
+    image_files_builds: dict[str, str] = Field(default_factory=dict)
+    # The last event that the build folded, by group. A group without an event has none.
+    last_events: dict[str, EventMarker] = Field(default_factory=dict)
 
 
 class EmbeddingsManifest(BuildManifest):

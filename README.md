@@ -152,6 +152,22 @@ annotation set, `silver/curated`, which feeds the merge in gold. See
   merges `silver/curated`. They hold `source`, false and false.
 - `last_event` in `_silver.json` stays null.
 
+`silver/curated` folds the event files of every `studio/<group>_events`. Its tables are
+keyed by the image key, the sha256 of the image bytes:
+
+| Table | Row |
+| --- | --- |
+| `boxes` | a box that a curator edited or drew, under the id `md5(curated/<chain>/<LightlyStudio id>)` |
+| `supersessions` | a box of another set that a curated box or a tombstone replaces |
+| `coverage` | a class that a curator saw on a reviewed image, with the status `exhaustive` |
+| `confirmations` | a box that was on a reviewed image |
+
+- The last event of a LightlyStudio box wins. An event that supersedes a curated box
+  replaces it, and takes over what it superseded.
+- An event with a synset outside `config/classes`, or a box without an area, is left
+  out. The check `curated_events_are_valid` counts them, and warns.
+- Gold does not read `silver/curated` yet.
+
 ### Flagged boxes
 
 Silver keeps every box a source publishes, including the ones a flag disqualifies, and
@@ -581,6 +597,12 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/images/<split>.parquet   one row per image
     builds/<id>/boxes/<split>.parquet    one row per box, XYWH pixels, exact floats
     builds/<id>/coverage/<split>.parquet one row per claim of the publisher, per image and synset
+  silver/curated/
+    _curated.json                    the current build, and the last event of each group
+    builds/<id>/boxes.parquet        one row per box that a curator edited or drew
+    builds/<id>/supersessions.parquet    one row per box of another set that a curated box replaces
+    builds/<id>/coverage.parquet     one row per class that a curator reviewed on an image
+    builds/<id>/confirmations.parquet    one row per box on a reviewed image
   silver/<dataset>_embeddings/
     _embeddings.json                 the current build, and the silver build it covers
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id
