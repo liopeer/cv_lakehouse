@@ -249,7 +249,7 @@ def test_a_stored_event_file_that_changed_on_disk_fails_the_run(
 def test_an_export_that_lost_its_log_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    """The same database lists fewer files, and silver must not lose an edit."""
+    """The same database lists fewer files, and silver/curated must not lose an edit."""
     export_server.publish(dataset=GROUP, rows=[MOVED])
     _materialize(export_lake)
     export_server.listings.clear()
@@ -287,7 +287,7 @@ def test_an_event_file_with_a_gap_in_the_log_fails_the_run(
     assert not _materialize(lake=export_lake, raise_on_error=False).success
 
 
-def test_a_new_database_starts_a_chain_and_bronze_keeps_the_old_one(
+def test_a_new_database_starts_a_chain_and_the_asset_keeps_the_old_one(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
     old = export_server.publish(dataset=GROUP, rows=[MOVED])
