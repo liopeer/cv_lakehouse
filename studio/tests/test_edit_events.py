@@ -56,6 +56,7 @@ def _publish(database_url: str) -> list[dict] | None:
     assert row is not None
     table = pq.read_table(io.BytesIO(bytes(row[0])))
     assert table.schema == EVENT_SCHEMA
+    assert table.schema.metadata == EVENT_SCHEMA.metadata
     return [
         {key: value for key, value in event.items() if key != "log_sequence"}
         for event in table.to_pylist()
@@ -312,6 +313,41 @@ def test_a_deleted_review_tag_takes_every_review_back(database_url: str) -> None
         IMAGE_B,
         True,
     )
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_review_names_a_box_that_a_curator_edited_by_its_studio_id(
+    database_url: str,
+) -> None:
+    curator.relabel_box(box_id=BOX_1, label_name="other")
+    assert _publish(database_url) is not None
+    curator.tag_image(IMAGE_A)
+
+    (review,) = _publish(database_url) or []
+    assert review["box_ids"] == sorted([BOX_1, GOLD_BOX_2])
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_renamed_review_tag_keeps_the_review(database_url: str) -> None:
+    curator.tag_image(IMAGE_B)
+    assert _publish(database_url) == [_review(IMAGE_B, GOLD_IMAGE_B)]
+
+    curator.rename_review_tag("checked")
+    sync_every_group(client=FakeGoldClient(), image_base="/lake")
+
+    assert _publish(database_url) == [_review(IMAGE_B, GOLD_IMAGE_B)]
+    curator.untag_image(IMAGE_B, tag_name="checked")
+    (withdrawal,) = _publish(database_url) or []
+    assert withdrawal["is_deleted"]
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_curator_tag_other_than_the_review_tag_is_no_event(
+    database_url: str,
+) -> None:
+    curator.tag_image(IMAGE_A, tag_name="role/val")
+
+    assert _publish(database_url) is None
 
 
 @pytest.mark.usefixtures("synced")

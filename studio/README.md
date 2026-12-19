@@ -125,7 +125,8 @@ lakehouse asset `studio/<group>_events`. See
 - A curator reviews an image with the tag `lakehouse/reviewed`. A trigger logs each
   link and unlink. A review event holds the classes of the dataset, the gold box ids on
   the image in `box_ids`, and the LightlyStudio ids of the drawn boxes in
-  `drawn_box_ids`. An unlinked image takes the review back with `is_deleted`.
+  `drawn_box_ids`. A box of the sync that a curator edited gives its LightlyStudio id
+  in `box_ids`. An unlinked image takes the review back with `is_deleted`.
 - A listing first publishes the new log entries, and stores a file when there are any.
   A stored file never changes.
 - Each file names the one before it, and the range of the log that it covers. The
