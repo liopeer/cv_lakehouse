@@ -13,9 +13,11 @@ from upath import UPath
 
 from lakehouse_core.bronze_asset import build_bronze_asset
 from lakehouse_cv.defs import config, config_settings
+from lakehouse_cv.defs import curated as curated_defs
 from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs.media import build_image_files_asset
 from lakehouse_cv.defs.resources import CvLakeResource
+from lakehouse_cv.defs.studio_events import build_studio_events_asset
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.layer_builds import (
     embeddings_build_dir,
@@ -64,10 +66,21 @@ def run_assets(
 def materialize_inputs(
     lake: CvLakeResource, sources: Mapping[str, Path | UPath]
 ) -> None:
-    """Link every bronze and WordNet, and build the classes, as silver reads both."""
+    """Link every bronze and WordNet, build the classes and hash the image files.
+
+    Silver reads all three.
+    """
     materialize_bronze_links(lake=lake, sources=sources)
+    materialize_image_files(lake)
     materialize_wordnet(lake=lake, wordnet_dir=sources["wordnet"])
     materialize_config_classes(lake=lake, csv_dir=sources["class_decisions"])
+
+
+def materialize_image_files(lake: CvLakeResource) -> None:
+    materialize_assets(
+        lake=lake,
+        assets=[build_image_files_asset(source) for source in IMAGE_SOURCES],
+    )
 
 
 def materialize_config_classes(*, lake: CvLakeResource, csv_dir: Path | UPath) -> None:
@@ -169,5 +182,7 @@ def materialize_gold_inputs(*, lake: CvLakeResource, scratch_dir: Path) -> None:
                 *(build_image_files_asset(source) for source in IMAGE_SOURCES),
                 config.config_coverage_rules,
                 config_settings.config_trust,
+                *(build_studio_events_asset(group) for group in curated_defs.GROUPS),
+                curated_defs.silver_curated,
             ],
         )

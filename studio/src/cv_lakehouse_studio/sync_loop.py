@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Sync every gold group into LightlyStudio, then sleep, then again.
+"""Sync every gold group and every read-only silver set into LightlyStudio, then sleep.
 
 `sync_service` starts this loop beside the export. The LightlyStudio server owns the
 schema: it runs the migrations when it starts. This loop only writes while the database
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
 
 import psycopg
 from lightly_studio.database import db_manager, db_migrations
@@ -20,6 +21,7 @@ from lightly_studio.database import db_manager, db_migrations
 from cv_lakehouse_studio.gold_client import GoldClient, HttpGoldClient
 from cv_lakehouse_studio.studio_datasets import (
     DEFAULT_MAX_IMAGES_PER_DATASET,
+    read_or_plan_read_only_datasets,
     read_or_plan_studio_datasets,
 )
 from cv_lakehouse_studio.studio_settings import StudioSettings
@@ -27,6 +29,7 @@ from cv_lakehouse_studio.sync import (
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     SyncReport,
     sync_group,
+    sync_read_only_set,
 )
 from cv_lakehouse_studio.sync_state import create_sync_schema
 
@@ -63,11 +66,13 @@ def sync_every_group(
     image_base: str,
     max_images: int = DEFAULT_MAX_IMAGES_PER_DATASET,
     statement_timeout_seconds: float = DEFAULT_STATEMENT_TIMEOUT_SECONDS,
+    read_only_sets: Sequence[str] | None = (),
 ) -> list[SyncReport]:
-    """Overwrite every Studio dataset of every gold group.
+    """Overwrite every Studio dataset of every gold group, then the read-only views.
 
-    The caller connects `db_manager` first. The Studio datasets of the silver datasets
-    from before the groups stay as they are.
+    `read_only_sets` names the silver sets to show read-only. None shows every set that
+    the API serves. The caller connects `db_manager` first. The Studio datasets of the
+    silver datasets from before the groups stay as they are.
     """
     session = db_manager.persistent_session()
     create_sync_schema(session)
@@ -87,6 +92,26 @@ def sync_every_group(
                 studio_dataset=studio_dataset,
                 class_names=class_names,
                 embedding_model=meta.embedding_model,
+                image_base=image_base,
+                statement_timeout_seconds=statement_timeout_seconds,
+            )
+            logger.info(f"Synced {report}")
+            reports.append(report)
+    for silver_set in meta.silver_sets:
+        if read_only_sets is not None and silver_set.dataset not in read_only_sets:
+            continue
+        silver_classes = client.read_silver_class_names(silver_set.dataset)
+        for studio_dataset in read_or_plan_read_only_datasets(
+            session=session,
+            client=client,
+            dataset=silver_set.dataset,
+            max_images=max_images,
+        ):
+            report = sync_read_only_set(
+                client=client,
+                dataset=silver_set.dataset,
+                studio_dataset=studio_dataset,
+                class_names=silver_classes,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
             )
@@ -115,6 +140,7 @@ def run_sync_loop(settings: StudioSettings) -> None:
                 image_base=settings.image_base,
                 max_images=settings.max_images_per_dataset,
                 statement_timeout_seconds=settings.statement_timeout_seconds,
+                read_only_sets=settings.read_only_sets,
             )
         except Exception:
             # A failed run changes nothing, and the next run starts from gold again.

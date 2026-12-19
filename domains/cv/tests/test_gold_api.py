@@ -36,7 +36,7 @@ from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from tests.gold_group_lake import build_fixture_group, derive_fixture_key
 
 ARROW = {"Accept": ARROW_STREAM_MEDIA_TYPE}
-NUM_BOXES = 19
+NUM_BOXES = 20
 
 
 @pytest.fixture
@@ -82,7 +82,9 @@ def test_meta_names_every_gold_group(client: TestClient) -> None:
         "coco",
         "coco_wholebody",
         "lvis",
+        "curated",
     ]
+    assert meta["groups"][0]["last_event"] == {"chain_id": "chain", "log_sequence": 7}
     assert meta["embedding_model"] is None
 
 
@@ -348,11 +350,13 @@ def test_a_count_of_eval_rows_names_a_release(client: TestClient) -> None:
     assert response.status_code == 200
 
 
-def _read_work_queue(client: TestClient, **params: object) -> list[dict]:
+def _read_work_queue(
+    *, client: TestClient, params: dict[str, object] | None = None
+) -> list[dict]:
     rows: list[dict] = []
     after: str | None = None
     while True:
-        page_params = {"group": "coco", **params}
+        page_params = {"group": "coco", **(params or {})}
         if after is not None:
             page_params["after"] = after
         response = client.get(url="/v1/work_queue", params=page_params)
@@ -365,15 +369,17 @@ def _read_work_queue(client: TestClient, **params: object) -> list[dict]:
 
 
 def test_paging_returns_the_work_queue_in_its_order(client: TestClient) -> None:
-    whole = _read_work_queue(client)
-    paged = _read_work_queue(client, limit=2)
+    whole = _read_work_queue(client=client)
+    paged = _read_work_queue(client=client, params={"limit": 2})
 
     assert paged == whole
     assert [row["priority"] for row in whole] == list(range(1, len(whole) + 1))
 
 
 def test_the_work_queue_filters_by_check(client: TestClient) -> None:
-    rows = _read_work_queue(client, check=["contested", "duplicate_file"])
+    rows = _read_work_queue(
+        client=client, params={"check": ["contested", "duplicate_file"]}
+    )
 
     keys = {row["image_key"] for row in rows}
     assert all({"contested", "duplicate_file"} & set(row["checks"]) for row in rows)

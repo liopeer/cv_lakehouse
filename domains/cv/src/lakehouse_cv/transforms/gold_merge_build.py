@@ -7,7 +7,9 @@
 The key of an image is the sha256 of its bytes, from media/image_files. An image that
 one set holds passes through in SQL: no box of another set can match or contest its
 boxes. An image that two or more sets hold goes through `merge_image`, in batches of
-images. The coverage, the part_of findings and the other findings are SQL.
+images. So does an image that `silver/curated` names, as an edit or a review changes
+the merge there (ADR 0028). The coverage, the part_of findings and the other findings
+are SQL.
 
 The uplift check of ADR 0030 needs the crop vector of a winner box. The query of the
 shared images loads a vector only for a box with a finer class of another set on its
@@ -54,6 +56,7 @@ from lakehouse_cv.contract.manifests import (
     GOLD_MANIFEST,
     ClassEmbeddingsManifest,
     CoverageRulesManifest,
+    CuratedManifest,
     CvBronzeManifest,
     GoldGroupManifest,
     GoldInput,
@@ -71,16 +74,19 @@ from lakehouse_cv.contract.media_tables import (
 from lakehouse_cv.contract.merge_vocabulary import BoxResolution, FindingCheck
 from lakehouse_cv.contract.silver_tables import (
     ATTRIBUTE_COLUMNS,
+    CURATED_DATASET,
     EMBEDDING_COLUMN,
     ROWS_PER_ROW_GROUP,
     boxes_file,
     coverage_file,
+    curated_table_file,
     images_file,
 )
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET
 from lakehouse_cv.transforms.class_tables import read_built_class_tables
+from lakehouse_cv.transforms.curated_set import CuratedSet, write_curated_set
 from lakehouse_cv.transforms.gold_work_queue import build_work_queue
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
@@ -108,6 +114,8 @@ from lakehouse_cv.transforms.uplift_embedding_check import (
 MERGE_BATCH_IMAGES = 2048
 # A part lies inside a whole when this share of its area does.
 PART_INSIDE_SHARE = 0.8
+# The curators draw for the lake, so their boxes carry no licence of a publisher.
+CURATED_LICENSE = "curated"
 
 _ROLE_RANK = {SplitRole.TRAIN: 0, SplitRole.VAL: 1, SplitRole.TEST: 2}
 
@@ -140,6 +148,8 @@ class GoldGroupInputs:
     # None when the asset has no build. The uplift check then skips.
     class_embeddings_build_id: str | None = None
     crop_embeddings_build_id: str | None = None
+    # None when the asset has no build. Gold then merges no curated row.
+    curated_build_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +227,7 @@ def derive_gold_group_build_id(*, code_version: str, inputs: GoldGroupInputs) ->
                 f"silver/{name}/{build_id}"
                 for name, build_id in sorted(inputs.silver_build_ids.items())
             ),
+            f"silver/{CURATED_DATASET}/{inputs.curated_build_id or 'none'}",
             f"class_embeddings/{inputs.class_embeddings_build_id or 'none'}",
             f"crop_embeddings/{inputs.crop_embeddings_build_id or 'none'}",
         ]
@@ -276,7 +287,19 @@ def build_gold_group(
     tree = ClassTree.from_tables(
         classes=class_tables["classes"], class_edges=class_tables["class_edges"]
     )
-    policy = TrustPolicy.from_settings(trust=trust, tree=tree, set_names=names)
+    policy = TrustPolicy.from_settings(
+        trust=trust, tree=tree, set_names=[*names, CURATED_DATASET]
+    )
+    curated_dir = paths.silver_dir(CURATED_DATASET)
+    curated = (
+        None
+        if inputs.curated_build_id is None
+        else read_media_build(
+            layer_dir=curated_dir,
+            build_id=inputs.curated_build_id,
+            model=CuratedManifest,
+        )
+    )
     rules_dir = paths.config_dir("coverage_rules")
     read_media_build(
         layer_dir=rules_dir,
@@ -379,6 +402,14 @@ def build_gold_group(
             silver_boxes=silver_files["boxes"],
             silver_coverage=silver_files["coverage"],
         )
+        if curated is None:
+            curated_build_dir = UPath(scratch) / "curated"
+            write_curated_set(curated=CuratedSet(), curated_build_dir=curated_build_dir)
+        else:
+            curated_build_dir = build_dir(
+                layer_dir=curated_dir, build_id=curated.build_id
+            )
+        _load_curated(connection=connection, curated_build_dir=curated_build_dir)
         merged_path = Path(scratch) / "merged.parquet"
         findings_path = Path(scratch) / "findings.parquet"
         tally = UpliftCheckTally()
@@ -391,7 +422,8 @@ def build_gold_group(
             crop_source=crop_source,
             tally=tally,
             set_commercial_use={
-                name: silver.commercial_use for name, silver in silvers.items()
+                CURATED_DATASET: True,
+                **{name: silver.commercial_use for name, silver in silvers.items()},
             },
             rules={
                 (row["dataset"], row["class_name"]): CoverageStatus(row["status"])
@@ -426,20 +458,36 @@ def build_gold_group(
         code_version=code_version,
         group=group,
         inputs=[
-            GoldInput(
-                dataset=name,
-                silver_build_id=silver.build_id,
-                silver_code_version=silver.code_version,
-                license=silver.license,
-                commercial_use=silver.commercial_use,
-                last_event=silver.last_event,
-            )
-            for name, silver in silvers.items()
+            *(
+                GoldInput(
+                    dataset=name,
+                    silver_build_id=silver.build_id,
+                    silver_code_version=silver.code_version,
+                    license=silver.license,
+                    commercial_use=silver.commercial_use,
+                )
+                for name, silver in silvers.items()
+            ),
+            *(
+                ()
+                if curated is None
+                else (
+                    GoldInput(
+                        dataset=CURATED_DATASET,
+                        silver_build_id=curated.build_id,
+                        silver_code_version=curated.code_version,
+                        license=CURATED_LICENSE,
+                        commercial_use=True,
+                        last_event=curated.last_events.get(group),
+                    ),
+                )
+            ),
         ],
         trust_build_id=inputs.trust_build_id,
         classes_build_id=inputs.classes_build_id,
         coverage_rules_build_id=inputs.coverage_rules_build_id,
         image_files_build_ids=dict(sorted(inputs.image_files_build_ids.items())),
+        last_event=None if curated is None else curated.last_events.get(group),
         class_embeddings_build_id=inputs.class_embeddings_build_id,
         crop_embeddings_build_id=inputs.crop_embeddings_build_id,
     )
@@ -617,8 +665,59 @@ def _load_boxes(
     )
 
 
+def _load_curated(
+    *, connection: duckdb.DuckDBPyConnection, curated_build_dir: UPath
+) -> None:
+    """Add the rows of `silver/curated` on the images of the group.
+
+    A curated box joins the boxes, and a curated claim joins the claims. An image with
+    any curated row goes through the merge.
+    """
+    files = {
+        name: str(curated_table_file(build_dir=curated_build_dir, name=name))
+        for name in ("boxes", "supersessions", "coverage", "confirmations")
+    }
+    in_group = "where image_key in (select image_key from gold_images)"
+    connection.execute(
+        query=f"""
+        insert into boxes by name
+        select image_key, dataset, box_id, class_name, source_class, x, y, w, h, origin
+        from read_parquet($boxes) {in_group}
+        """,
+        parameters={"boxes": files["boxes"]},
+    )
+    connection.execute(
+        query=f"""
+        insert into claims
+        select image_key, dataset, class_name, status
+        from read_parquet($coverage) {in_group}
+        """,
+        parameters={"coverage": files["coverage"]},
+    )
+    for name in ("supersessions", "confirmations"):
+        connection.execute(
+            query=f"""
+            create temp table {name} as
+            select * from read_parquet($path) {in_group}
+            """,
+            parameters={"path": files[name]},
+        )
+    connection.execute(
+        f"""
+        create temp table curated_images as
+        select image_key from boxes where dataset = '{CURATED_DATASET}'
+        union
+        select image_key from claims where dataset = '{CURATED_DATASET}'
+        union
+        select image_key from supersessions
+        union
+        select image_key from confirmations
+        """
+    )
+
+
 def _select_shared_images(*, with_crop_vectors: bool) -> str:
-    """Select every image that two or more sets hold, with its boxes and claims.
+    """Select every image of two or more sets or of a curated row, with its rows.
 
     A box with a finer class of another set on its image gets its crop vector, when
     `with_crop_vectors` is set. Every other box gets a null vector.
@@ -652,13 +751,24 @@ crop_vectors as (
     )
     return f"""
 with shared as (
-    select image_key, commercial_use from gold_images where num_sets > 1
+    select image_key, commercial_use from gold_images
+    where num_sets > 1 or image_key in (select image_key from curated_images)
 ),
 held as (
     select image_key, list(dataset order by dataset) as held_sets
-    from kept where image_key in (select image_key from shared)
+    from (
+        select image_key, dataset from kept
+        union all
+        select image_key, '{CURATED_DATASET}' from curated_images
+    )
+    where image_key in (select image_key from shared)
     group by image_key
 ),{crop_vectors}
+replaced as (
+    select box_id, list(superseded_box_id order by superseded_box_id) as supersedes
+    from supersessions where box_id is not null
+    group by box_id
+),
 grouped_boxes as (
     select
         b.image_key,
@@ -671,11 +781,13 @@ grouped_boxes as (
                 y := b.y,
                 w := b.w,
                 h := b.h,
+                supersedes := coalesce(r.supersedes, []),
                 {EMBEDDING_COLUMN} := c.{EMBEDDING_COLUMN}
             )
             order by b.box_id
         ) as boxes
     from boxes b
+    left join replaced r using (box_id)
     left join crop_vectors c using (box_id)
     where b.image_key in (select image_key from shared)
     group by b.image_key
@@ -684,12 +796,26 @@ grouped_claims as (
     select image_key, list(struct_pack(dataset, class_name, status)) as claims
     from claims where image_key in (select image_key from shared)
     group by image_key
+),
+deletions as (
+    select image_key, list(superseded_box_id) as deleted_box_ids
+    from supersessions where box_id is null
+    group by image_key
+),
+grouped_confirmations as (
+    select image_key, list(box_id) as confirmed_box_ids
+    from confirmations
+    group by image_key
 )
-select s.image_key, s.commercial_use, h.held_sets, b.boxes, c.claims
+select
+    s.image_key, s.commercial_use, h.held_sets, b.boxes, c.claims,
+    d.deleted_box_ids, f.confirmed_box_ids
 from shared s
 join held h using (image_key)
-join grouped_boxes b using (image_key)
+left join grouped_boxes b using (image_key)
 left join grouped_claims c using (image_key)
+left join deletions d using (image_key)
+left join grouped_confirmations f using (image_key)
 order by s.image_key
 """
 
@@ -792,8 +918,9 @@ def _merge_row(
                 w=box["w"],
                 h=box["h"],
                 commercial_use=set_commercial_use[box["dataset"]],
+                supersedes=tuple(box["supersedes"]),
             )
-            for box in row["boxes"]
+            for box in row["boxes"] or ()
         ],
         coverage=ImageCoverage(
             held_sets=frozenset(row["held_sets"]),
@@ -805,6 +932,8 @@ def _merge_row(
         ),
         policy=policy,
         image_commercial_use=row["commercial_use"],
+        deleted_box_ids=frozenset(row["deleted_box_ids"] or ()),
+        confirmed_box_ids=frozenset(row["confirmed_box_ids"] or ()),
         embeddings=(
             None
             if embeddings is None
@@ -813,7 +942,7 @@ def _merge_row(
                     CropKey.rounded_from_box(
                         sha256=image_key, x=box["x"], y=box["y"], w=box["w"], h=box["h"]
                     ): np.asarray(box[EMBEDDING_COLUMN], dtype=np.float32)
-                    for box in row["boxes"]
+                    for box in row["boxes"] or ()
                     if box[EMBEDDING_COLUMN] is not None
                 }
             )
@@ -868,19 +997,20 @@ select
         as members,
     false as contested,
     {_KEPT_ATTRIBUTES},
-    b.origin, b.is_class_corrected, b.is_geometry_corrected,
+    b.origin,
     s.commercial_use and i.commercial_use as commercial_use
 from boxes b
 join gold_images i using (image_key)
 join set_licences s using (dataset)
 where i.num_sets = 1
+and b.image_key not in (select image_key from curated_images)
 union all
 select
     b.box_id, b.image_key, b.dataset, m.class_name, b.source_class,
     b.x, b.y, b.w, b.h,
     m.resolution, m.members, m.contested,
     {_KEPT_ATTRIBUTES},
-    b.origin, b.is_class_corrected, b.is_geometry_corrected,
+    b.origin,
     m.commercial_use
 from read_parquet($merged) m
 join boxes b using (box_id)
@@ -954,9 +1084,18 @@ select
     f.*,
     case
         when f."check" = '{FindingCheck.CONTESTED.value}' then [b.class_name]
+        -- The missing box has no class in gold, so the curator checks the classes
+        -- of the review again.
+        when f."check" = '{FindingCheck.REVIEW_BOX_MISSING.value}' then r.classes
     end as wanted_classes
 from read_parquet($merge_findings) f
 left join gold_boxes b using (image_key, box_id)
+left join (
+    select image_key, list(distinct class_name order by class_name) as classes
+    from claims
+    where dataset = '{CURATED_DATASET}' and status = '{CoverageStatus.EXHAUSTIVE.value}'
+    group by image_key
+) r using (image_key)
 union all
 select
     '{FindingCheck.ABSENT_WITH_BOX.value}', image_key, box_id,

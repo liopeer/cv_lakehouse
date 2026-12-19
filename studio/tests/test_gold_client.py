@@ -10,6 +10,7 @@ from cv_lakehouse_studio.gold_client import (
     NEXT_AFTER_HEADER,
     GoldSlice,
     HttpGoldClient,
+    SilverSlice,
 )
 
 
@@ -44,7 +45,7 @@ def test_iter_pages_follows_the_cursor_to_the_last_page() -> None:
     pages = list(
         client.iter_pages(
             table="boxes",
-            gold_slice=GoldSlice(group="faces"),
+            view_slice=GoldSlice(group="faces"),
             collapse_to=["face.n.01", "head.n.01"],
         )
     )
@@ -120,7 +121,7 @@ def test_a_slice_reaches_the_api_as_parameters() -> None:
     )
     gold_slice = GoldSlice(group="faces", shard=1, num_shards=4)
     assert client.count_images(GoldSlice(group="faces")) == 7
-    list(client.iter_pages(table="images", gold_slice=gold_slice))
+    list(client.iter_pages(table="images", view_slice=gold_slice))
 
     assert dict(requests[0].url.params) == {"group": "faces", "release": "draft"}
     assert {
@@ -143,6 +144,41 @@ def test_a_page_of_embeddings_holds_fewer_rows() -> None:
         transport=httpx.MockTransport(respond),
     )
     for table in ("boxes", "embeddings", "crop_embeddings"):
-        list(client.iter_pages(table=table, gold_slice=GoldSlice(group="faces")))
+        list(client.iter_pages(table=table, view_slice=GoldSlice(group="faces")))
 
     assert [request.url.params["limit"] for request in requests] == ["10", "2", "2"]
+
+
+def test_a_silver_slice_reaches_the_silver_endpoints_without_a_release() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/count"):
+            return httpx.Response(status_code=200, json={"count": 3})
+        if request.url.path.endswith("/classes"):
+            return httpx.Response(
+                status_code=200,
+                json=[{"class_name": "face.n.01", "display_name": "face"}],
+            )
+        return httpx.Response(status_code=200, content=_serialize(["a"]))
+
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(respond),
+    )
+    silver_slice = SilverSlice(dataset="lvis", shard=0, num_shards=2)
+    assert client.count_images(silver_slice) == 3
+    list(client.iter_pages(table="boxes", view_slice=silver_slice))
+    assert client.read_silver_class_names("lvis") == ["face.n.01"]
+
+    assert [request.url.path for request in requests] == [
+        "/v1/silver/lvis/images/count",
+        "/v1/silver/lvis/boxes",
+        "/v1/silver/lvis/classes",
+    ]
+    assert dict(requests[0].url.params) == {"shard": "0", "num_shards": "2"}
+    assert "release" not in requests[1].url.params

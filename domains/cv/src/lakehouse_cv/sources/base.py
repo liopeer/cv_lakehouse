@@ -185,23 +185,62 @@ class BoxAttributeSource(Protocol):
     def read_raw_images(self, bronze_dir: UPath, split: str) -> Iterable[RawImage]: ...
 
 
+class ImageSizeReader(Protocol):
+    def read_sizes(self, paths: Sequence[UPath]) -> list[tuple[int, int] | None]:
+        """Return the size of each image in the order given, or None to skip it."""
+        ...
+
+
+class FileImageSizeReader(ImageSizeReader):
+    """Read each size from the header of the file. None names a missing file."""
+
+    def read_sizes(self, paths: Sequence[UPath]) -> list[tuple[int, int] | None]:
+        return read_image_sizes(paths)
+
+
+@runtime_checkable
+class ImageSizeSource(Protocol):
+    """A source whose labels need the size of each image, which only its file holds.
+
+    Silver passes the sizes that `media/image_files` read, so no image is read twice.
+    A reader skips an image whose size is None.
+    """
+
+    def read_raw_images_with_sizes(
+        self, *, bronze_dir: UPath, split: str, image_sizes: ImageSizeReader
+    ) -> Iterable[RawImage]: ...
+
+
 def read_raw_images(
-    source: BronzeSource, bronze_dir: UPath, split: str
+    *,
+    source: BronzeSource,
+    bronze_dir: UPath,
+    split: str,
+    image_sizes: ImageSizeReader | None = None,
 ) -> Iterable[RawImage]:
     """Read one split as raw images, preferring the attribute carrying path.
 
     A source that implements `read_raw_images` decides for itself what reaches
     silver, flags included. Every other source is adapted from its labelformat
-    reader, with no attrs.
+    reader, with no attrs. Without `image_sizes`, a source reads each size from the
+    file.
     """
+    if isinstance(source, ImageSizeSource):
+        return source.read_raw_images_with_sizes(
+            bronze_dir=bronze_dir,
+            split=split,
+            image_sizes=FileImageSizeReader() if image_sizes is None else image_sizes,
+        )
+    if image_sizes is not None:
+        raise TypeError(f"{source.spec.name} reads no image size.")
     if isinstance(source, BoxAttributeSource):
         return source.read_raw_images(bronze_dir=bronze_dir, split=split)
-    return _read_raw_images_from_labelformat(
+    return read_labelformat_raw_images(
         source.open_labelformat_reader(bronze_dir=bronze_dir, split=split)
     )
 
 
-def _read_raw_images_from_labelformat(
+def read_labelformat_raw_images(
     reader: ObjectDetectionInput,
 ) -> Iterator[RawImage]:
     for label in reader.get_labels():

@@ -90,7 +90,8 @@ BOX_SCHEMA = pa.schema(
         pa.field(name="confidence", type=pa.float64()),
         *ATTRIBUTE_COLUMNS,
         # Always `source`, false and false: silver folds no curator edit (ADR 0028).
-        # Gold copies these columns until it merges `silver/curated`.
+        # A change of the columns rebuilds every silver set, so they stay. Gold
+        # copies `origin` and drops the two flags.
         pa.field(name="origin", type=pa.string(), nullable=False),
         pa.field(name="is_class_corrected", type=pa.bool_(), nullable=False),
         pa.field(name="is_geometry_corrected", type=pa.bool_(), nullable=False),

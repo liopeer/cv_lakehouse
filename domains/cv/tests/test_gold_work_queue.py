@@ -21,11 +21,12 @@ _FINDINGS_SCHEMA = pa.schema(
 )
 
 
-def _image(image_key: str, role: str) -> dict:
+def _image(*, image_key: str, role: str) -> dict:
     return {"image_key": image_key, "role": role, "image_path": f"bronze/{image_key}"}
 
 
 def _finding(
+    *,
     check: FindingCheck,
     image_key: str,
     box_id: str | None = None,
@@ -58,18 +59,18 @@ def _queue(*, images: list[dict], findings: list[dict]) -> list[dict]:
 
 def test_the_queue_takes_the_role_then_the_finding_count_then_the_key() -> None:
     images = [
-        _image("a", "train"),
-        _image("b", "train"),
-        _image("c", "val"),
-        _image("d", "test"),
-        _image("e", "train"),
+        _image(image_key="a", role="train"),
+        _image(image_key="b", role="train"),
+        _image(image_key="c", role="val"),
+        _image(image_key="d", role="test"),
+        _image(image_key="e", role="train"),
     ]
     findings = [
-        _finding(FindingCheck.SIZE_MISMATCH, "a"),
-        _finding(FindingCheck.SIZE_MISMATCH, "b"),
-        _finding(FindingCheck.DUPLICATE_FILE, "b"),
-        _finding(FindingCheck.SIZE_MISMATCH, "c"),
-        _finding(FindingCheck.SIZE_MISMATCH, "d"),
+        _finding(check=FindingCheck.SIZE_MISMATCH, image_key="a"),
+        _finding(check=FindingCheck.SIZE_MISMATCH, image_key="b"),
+        _finding(check=FindingCheck.DUPLICATE_FILE, image_key="b"),
+        _finding(check=FindingCheck.SIZE_MISMATCH, image_key="c"),
+        _finding(check=FindingCheck.SIZE_MISMATCH, image_key="d"),
     ]
 
     rows = _queue(images=images, findings=findings)
@@ -84,15 +85,37 @@ def test_the_queue_takes_the_role_then_the_finding_count_then_the_key() -> None:
 
 def test_a_row_gathers_the_findings_of_its_image() -> None:
     findings = [
-        _finding(FindingCheck.PARENT_WITHOUT_PART, "a", "head", ["face.n.01"]),
-        _finding(FindingCheck.PART_OUTSIDE_PARENT, "a", "ear", ["head.n.01"]),
-        _finding(FindingCheck.CONTESTED, "a", "car", ["car.n.01"]),
-        _finding(FindingCheck.CONTESTED, "a", "bus", ["car.n.01"]),
-        _finding(FindingCheck.UPLIFT_REJECTED_BY_EMBEDDING, "a", "car"),
-        _finding(FindingCheck.SIZE_MISMATCH, "a"),
+        _finding(
+            check=FindingCheck.PARENT_WITHOUT_PART,
+            image_key="a",
+            box_id="head",
+            wanted_classes=["face.n.01"],
+        ),
+        _finding(
+            check=FindingCheck.PART_OUTSIDE_PARENT,
+            image_key="a",
+            box_id="ear",
+            wanted_classes=["head.n.01"],
+        ),
+        _finding(
+            check=FindingCheck.CONTESTED,
+            image_key="a",
+            box_id="car",
+            wanted_classes=["car.n.01"],
+        ),
+        _finding(
+            check=FindingCheck.CONTESTED,
+            image_key="a",
+            box_id="bus",
+            wanted_classes=["car.n.01"],
+        ),
+        _finding(
+            check=FindingCheck.UPLIFT_REJECTED_BY_EMBEDDING, image_key="a", box_id="car"
+        ),
+        _finding(check=FindingCheck.SIZE_MISMATCH, image_key="a"),
     ]
 
-    [row] = _queue(images=[_image("a", "val")], findings=findings)
+    [row] = _queue(images=[_image(image_key="a", role="val")], findings=findings)
 
     assert row == {
         "image_key": "a",
@@ -114,8 +137,8 @@ def test_a_row_gathers_the_findings_of_its_image() -> None:
 
 def test_an_image_without_a_box_or_a_wanted_class_has_empty_lists() -> None:
     [row] = _queue(
-        images=[_image("a", "train")],
-        findings=[_finding(FindingCheck.DUPLICATE_FILE, "a")],
+        images=[_image(image_key="a", role="train")],
+        findings=[_finding(check=FindingCheck.DUPLICATE_FILE, image_key="a")],
     )
 
     assert (row["box_ids"], row["wanted_classes"]) == ([], [])
@@ -123,8 +146,11 @@ def test_an_image_without_a_box_or_a_wanted_class_has_empty_lists() -> None:
 
 def test_an_image_without_a_finding_is_not_queued() -> None:
     rows = _queue(
-        images=[_image("a", "train"), _image("b", "train")],
-        findings=[_finding(FindingCheck.DUPLICATE_FILE, "b")],
+        images=[
+            _image(image_key="a", role="train"),
+            _image(image_key="b", role="train"),
+        ],
+        findings=[_finding(check=FindingCheck.DUPLICATE_FILE, image_key="b")],
     )
 
     assert [row["image_key"] for row in rows] == ["b"]

@@ -22,8 +22,9 @@ needs the class to box, and the detail of a finding is free text.
 3. A row holds the role, the image path, the distinct checks, the number of findings,
    the box ids that the findings name, and `wanted_classes`.
 4. `wanted_classes` is the part class for `parent_without_part`, the classes of the
-   parent boxes for `part_outside_parent`, and the box class for `contested`. Any
-   other check adds no class.
+   parent boxes for `part_outside_parent`, and the box class for `contested`. For
+   `review_box_missing`, it is the classes that the curator reviewed on the image,
+   as gold holds no class for the missing box. Any other check adds no class.
 5. `priority` is the place of the image in the queue, from 1. Test comes before val,
    and val before train. Within a role, more findings come first, then the lower
    `image_key`.

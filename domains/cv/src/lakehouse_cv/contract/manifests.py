@@ -145,12 +145,15 @@ class SilverManifest(BuildManifest):
     # Keyed by the source's own split names, which are also the Parquet file stems.
     image_roots: dict[str, str]
     splits: list[str]
-    # Always None: silver folds no curator edit (ADR 0028). A manifest from before
-    # holds the last edit that it folded. Gold reads it until it merges
-    # `silver/curated`.
-    last_event: EventMarker | None = None
     # The build of config/classes that this silver read. None before silver read it.
     classes_build_id: str | None = None
+    # The build of media/image_files that gave the image sizes. None for a source
+    # that publishes the sizes.
+    image_files_build_id: str | None = None
+    # The images that the labels name and that silver leaves out, because the media
+    # build lacks them or has no size for them. None without a media build.
+    num_images_missing: int | None = None
+    num_images_unreadable: int | None = None
 
 
 class CuratedManifest(BuildManifest):
@@ -223,7 +226,7 @@ class GoldInput(BaseModel):
     silver_code_version: str
     license: str
     commercial_use: bool
-    # The last curator edit that the silver build folded.
+    # The last curator edit of the group that the input holds. Only `curated` has one.
     last_event: EventMarker | None = None
 
 
@@ -242,6 +245,9 @@ class GoldGroupManifest(BuildManifest):
     # The builds that the uplift check read. None when the asset had no build.
     class_embeddings_build_id: str | None = None
     crop_embeddings_build_id: str | None = None
+    # The last curator edit of the group that gold holds. The LightlyStudio sync keeps
+    # a box with a later edit.
+    last_event: EventMarker | None = None
 
 
 class ReleaseFile(BaseModel):
