@@ -42,11 +42,29 @@ no code with `cv_lakehouse`.
 - The id of a sample is a digest of the group and the key in gold: the `image_key` of
   an image, the `box_id` of a box. `lakehouse_sync.loaded_group_box` maps a box sample
   back to its gold box, and `lakehouse_sync.loaded_image` an image to its `image_key`.
+- `lakehouse_sync.box_member` holds the distinct member box ids of each box sample of a
+  gold dataset. The export writes them in `supersedes`. A box with an edit after gold
+  keeps the members that the curator saw.
+- `lakehouse_sync.view_classes` holds the classes that each dataset shows. Each gold
+  dataset has the tag `lakehouse/reviewed`, in `lakehouse_sync.review_tag`. The sync
+  creates it and never links it.
 - The MobileCLIP vectors of the media assets load too, so LightlyStudio embeds nothing.
 - The val and test rows are the draft of gold, not a frozen release, so a curator can
   fix them. The fix reaches the next release.
 - The datasets of the silver sets from before the groups stay, and the sync no longer
   writes them.
+
+Each silver set that the gold API serves is also the read-only dataset
+`<set>_READONLY`. See
+[ADR 0035](../docs/adr/0035-lightlystudio-shows-silver-read-only.md).
+
+- It shows every box of the set, under the classes of the set, and no vector.
+- The id of a sample is a digest of `READONLY/<set>/<key>`, so it never meets a sample
+  of gold.
+- Every run writes it in full, and erases every edit of a curator. The export serves no
+  event of it.
+- `CV_LAKEHOUSE_STUDIO_READ_ONLY_SETS` limits the sets. Open Images alone has about 2M
+  images.
 
 Every run writes every image and every box of gold, and keeps no record of what it
 wrote. It updates a row in place by its id, so a run of the same gold changes nothing.
@@ -62,7 +80,7 @@ A curator's edit wins until gold holds it:
   them.
 - The sync leaves a box with a log entry after the last one that gold holds: it
   neither updates nor deletes it, and gold does not bring back a box that a curator
-  deleted. Gold holds no edit of a group dataset yet, so every edit there stays.
+  deleted. `last_event` of each group in `/v1/meta` names the last edit that gold holds.
 - A trigger checks the same rule on every write of the sync, so an edit that lands
   while the sync runs also stays.
 - Gold of another database holds no edit of this one.
@@ -83,7 +101,8 @@ the gold API, such as `gold.open_images.2-of-4`.
 The sync counts the images when it first sees a group, and stores the plan in
 `lakehouse_sync.studio_group_dataset`. It never plans that group again, so an image
 never moves to another LightlyStudio dataset. The edits of every part come under the
-dataset `gold.<group>`.
+dataset `gold.<group>`. A read-only dataset splits the same way, such as
+`open_images_READONLY.2-of-4`, with its plan in `lakehouse_sync.studio_read_only_dataset`.
 
 ## The export
 
@@ -123,6 +142,7 @@ the same: an edit that the lake did not fetch yet is lost with the database.
 | `CV_LAKEHOUSE_STUDIO_ROWS_PER_PAGE` | sync | the rows of one request for images and boxes. 50000 by default |
 | `CV_LAKEHOUSE_STUDIO_EMBEDDING_ROWS_PER_PAGE` | sync | the rows of one request for embeddings. 5000 by default |
 | `CV_LAKEHOUSE_STUDIO_STATEMENT_TIMEOUT_SECONDS` | sync | the longest that one SQL statement of a sync runs. 1800 by default |
+| `CV_LAKEHOUSE_STUDIO_READ_ONLY_SETS` | sync | the silver sets to show read-only, as a JSON list such as `["wider_face"]`. Unset shows every set, `[]` none |
 
 Gold names a pixel relative to the lake root. The sync puts `IMAGE_BASE` in front, and
 LightlyStudio reads the result through fsspec. A pixel of a copy that bronze links from

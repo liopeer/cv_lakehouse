@@ -40,3 +40,6 @@ class StudioSettings(BaseSettings):
     # vector. A large page of embeddings runs the gold API out of memory.
     rows_per_page: int = Field(default=50_000, gt=0, le=100_000)
     embedding_rows_per_page: int = Field(default=5_000, gt=0, le=100_000)
+    # The silver sets that LightlyStudio shows read-only, as a JSON list. None shows
+    # every set that the gold API serves. An empty list shows none.
+    read_only_sets: list[str] | None = None

@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Overwrite one Studio dataset with its slice of a gold group.
+"""Overwrite one Studio dataset with its slice of a gold group or of a silver set.
 
-Every run writes every image and every box of gold, by the ids of gold. A row that
-exists is updated in place, so a rerun changes nothing. The lake owns the annotations,
-so a box that gold does not hold is deleted. The sync keeps no record of what it wrote.
+Every run writes every image and every box of the view, by ids that digest the keys of
+the lake. A row that exists is updated in place, so a rerun changes nothing. The lake
+owns the annotations, so a box that the view does not hold is deleted. The sync keeps
+no record of what it wrote.
 
-An edit of a curator wins until gold holds it. The triggers of `sync_state` log every
-edit, and the sync leaves a box that has an edit after the last one that gold holds.
+An edit of a curator in a gold dataset wins until gold holds it. The triggers of
+`sync_state` log every edit, and the sync leaves a box that has an edit after the last
+one that gold holds. A read-only dataset of a silver set takes no edit: each run writes
+it in full, and erases every edit (ADR 0028 rule 33).
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from cv_lakehouse_studio.gold_client import (
     EventMarker,
     GoldClient,
     GoldGroup,
-    GoldSlice,
+    ViewSlice,
 )
 from cv_lakehouse_studio.scaffolding import (
     DatasetScaffold,
@@ -39,12 +42,18 @@ from cv_lakehouse_studio.staging import (
     create_embedding_staging_table,
     create_staging_tables,
     derive_studio_ids,
+    name_gold_namespace,
+    name_read_only_namespace,
     stage_boxes,
     stage_embeddings,
     stage_images,
     stage_names,
 )
-from cv_lakehouse_studio.studio_datasets import StudioDataset, name_group_dataset
+from cv_lakehouse_studio.studio_datasets import (
+    StudioDataset,
+    name_group_dataset,
+    name_read_only_dataset,
+)
 from cv_lakehouse_studio.sync_state import (
     GOLD_LOG_SEQUENCE_SETTING,
     ORIGIN_SETTING,
@@ -57,6 +66,32 @@ from cv_lakehouse_studio.sync_state import (
 # hours.
 DEFAULT_STATEMENT_TIMEOUT_SECONDS = 1800.0
 ROLE_TAGS = ("role/train", "role/val", "role/test")
+# A curator links this tag to an image of a gold dataset to review it. The sync never
+# links it.
+REVIEW_TAG = "lakehouse/reviewed"
+# The log sequence of a read-only dataset: every edit is older, so the sync overwrites
+# it.
+READ_ONLY_LOG_SEQUENCE = 2**63 - 1
+
+
+@dataclass(frozen=True)
+class StudioView:
+    """What the sync writes into the Studio datasets of one gold group or silver set."""
+
+    # The dataset of `loaded_image`, such as `gold.coco` or `lvis_READONLY`. Every
+    # shard shares it.
+    loaded_dataset: str
+    namespace: str
+    # The gold group, or None for a read-only view.
+    gold_group: str | None
+    # The last edit that gold holds. A read-only view holds every edit, as it erases
+    # them.
+    last_event: EventMarker | None
+    is_read_only: bool
+    class_names: Sequence[str]
+    # Map each box to the nearest of these classes. Empty keeps the class of the box.
+    collapse_to: Sequence[str]
+    embedding_model: str | None
 
 
 @dataclass(frozen=True)
@@ -94,16 +129,77 @@ def sync_group(
     A box takes the nearest of `class_names` up is_a. A box with none of them above it
     is left out, so the curators see a closed set of labels.
     """
+    view = StudioView(
+        loaded_dataset=name_group_dataset(group.group),
+        namespace=name_gold_namespace(group.group),
+        gold_group=group.group,
+        last_event=group.last_event,
+        is_read_only=False,
+        class_names=class_names,
+        collapse_to=class_names,
+        embedding_model=embedding_model,
+    )
+    return sync_view(
+        client=client,
+        view=view,
+        studio_dataset=studio_dataset,
+        image_base=image_base,
+        statement_timeout_seconds=statement_timeout_seconds,
+    )
+
+
+def sync_read_only_set(
+    *,
+    client: GoldClient,
+    dataset: str,
+    studio_dataset: StudioDataset,
+    class_names: Sequence[str],
+    image_base: str,
+    statement_timeout_seconds: float,
+) -> SyncReport:
+    """Overwrite one read-only Studio dataset of a silver set, with its own classes."""
+    view = StudioView(
+        loaded_dataset=name_read_only_dataset(dataset),
+        namespace=name_read_only_namespace(dataset),
+        gold_group=None,
+        last_event=None,
+        is_read_only=True,
+        class_names=class_names,
+        collapse_to=(),
+        embedding_model=None,
+    )
+    return sync_view(
+        client=client,
+        view=view,
+        studio_dataset=studio_dataset,
+        image_base=image_base,
+        statement_timeout_seconds=statement_timeout_seconds,
+    )
+
+
+def sync_view(
+    *,
+    client: GoldClient,
+    view: StudioView,
+    studio_dataset: StudioDataset,
+    image_base: str,
+    statement_timeout_seconds: float,
+) -> SyncReport:
     name = studio_dataset.name
-    gold_slice = studio_dataset.gold_slice
+    view_slice = studio_dataset.view_slice
+    class_names = view.class_names
     # The resolvers commit, and a commit drops the staging tables, so every resolver
     # call comes before the first staging statement.
     scaffold = get_or_create_dataset_scaffold(
-        dataset=name, class_names=class_names, tag_names=ROLE_TAGS
+        dataset=name,
+        class_names=class_names,
+        tag_names=ROLE_TAGS if view.is_read_only else (*ROLE_TAGS, REVIEW_TAG),
     )
     session = scaffold.session
-    gold_log_sequence = find_gold_log_sequence(
-        session=session, last_event=group.last_event
+    gold_log_sequence = (
+        READ_ONLY_LOG_SEQUENCE
+        if view.is_read_only
+        else find_gold_log_sequence(session=session, last_event=view.last_event)
     )
 
     _begin_sync_transaction(
@@ -113,27 +209,35 @@ def sync_group(
     )
     create_staging_tables(session)
     stage_names(session=session, table="stage_label", ids=scaffold.label_ids)
-    stage_names(session=session, table="stage_tag", ids=scaffold.tag_ids)
-    for page in client.iter_pages(table="images", gold_slice=gold_slice):
-        stage_images(session=session, group=group.group, page=page)
+    # The role tags only: the review tag belongs to the curators.
+    stage_names(
+        session=session,
+        table="stage_tag",
+        ids={name: scaffold.tag_ids[name] for name in ROLE_TAGS},
+    )
+    for page in client.iter_pages(table="images", view_slice=view_slice):
+        stage_images(session=session, namespace=view.namespace, page=page)
     # Without a class, every box leaves, as no box has a label.
     if class_names:
         for page in client.iter_pages(
-            table="boxes", gold_slice=gold_slice, collapse_to=class_names
+            table="boxes", view_slice=view_slice, collapse_to=view.collapse_to
         ):
-            stage_boxes(session=session, group=group.group, page=page)
+            stage_boxes(session=session, namespace=view.namespace, page=page)
     # Autovacuum never analyzes a temp table. Without statistics, the planner guesses
     # the size of each staging table.
     session.execute(text("analyze stage_label, stage_tag, stage_image, stage_box"))
 
     parameters = {
-        "dataset": name_group_dataset(group.group),
-        "group": group.group,
+        "dataset": view.loaded_dataset,
+        "group": view.gold_group,
+        "is_gold": not view.is_read_only,
+        "class_names": list(class_names),
+        "review_tag": scaffold.tag_ids.get(REVIEW_TAG),
         "image_base": image_base.rstrip("/"),
         "collection": scaffold.collection_id,
         "annotations": scaffold.annotation_collection_id,
         "now": datetime.now(tz=UTC).replace(tzinfo=None),
-        "model_name": embedding_model,
+        "model_name": view.embedding_model,
         "dataset_id": scaffold.dataset_id,
     }
     counts = {
@@ -141,7 +245,7 @@ def sync_group(
         for key, statement in _MERGE_STATEMENTS
     }
     lacks_vectors = (
-        embedding_model is not None
+        view.embedding_model is not None
         and session.execute(text(_LACKS_VECTORS_QUERY), parameters).scalar_one()
     )
     session.commit()
@@ -150,9 +254,9 @@ def sync_group(
         _load_vectors(
             client=client,
             scaffold=scaffold,
-            group=group.group,
-            embedding_model=embedding_model,
-            gold_slice=gold_slice,
+            namespace=view.namespace,
+            embedding_model=view.embedding_model,
+            view_slice=view_slice,
             class_names=class_names,
             statement_timeout_seconds=statement_timeout_seconds,
             gold_log_sequence=gold_log_sequence,
@@ -194,9 +298,9 @@ def _load_vectors(
     *,
     client: GoldClient,
     scaffold: DatasetScaffold,
-    group: str,
+    namespace: str,
     embedding_model: str | None,
-    gold_slice: GoldSlice,
+    view_slice: ViewSlice,
     class_names: Sequence[str],
     statement_timeout_seconds: float,
     gold_log_sequence: int,
@@ -207,7 +311,10 @@ def _load_vectors(
     the slice. A vector replaces the one in place.
     """
     pages = _iter_embedding_pages(
-        client=client, group=group, gold_slice=gold_slice, class_names=class_names
+        client=client,
+        namespace=namespace,
+        view_slice=view_slice,
+        class_names=class_names,
     )
     first_page = next(pages, None)
     if first_page is None or embedding_model is None:
@@ -243,8 +350,8 @@ def _load_vectors(
 def _iter_embedding_pages(
     *,
     client: GoldClient,
-    group: str,
-    gold_slice: GoldSlice,
+    namespace: str,
+    view_slice: ViewSlice,
     class_names: Sequence[str],
 ) -> Iterator[tuple[list[str], pa.Table]]:
     """Yield the sample ids and the page of every page that holds a vector.
@@ -257,10 +364,10 @@ def _iter_embedding_pages(
         tables.append(("crop_embeddings", "box_id", class_names))
     for table, key, collapse_to in tables:
         for page in client.iter_pages(
-            table=table, gold_slice=gold_slice, collapse_to=collapse_to
+            table=table, view_slice=view_slice, collapse_to=collapse_to
         ):
             if page.num_rows:
-                ids = derive_studio_ids(group=group, keys=page.column(key))
+                ids = derive_studio_ids(namespace=namespace, keys=page.column(key))
                 yield ids.to_pylist(), page
 
 
@@ -350,11 +457,45 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        # A read-only box takes no edit, so nothing leads back from it.
         "loaded_boxes",
         f"""
         insert into {SYNC_SCHEMA}.loaded_group_box (sample_id, gold_group, box_id)
         select box_id, :group, gold_box_id from stage_box
+        where :is_gold
         on conflict (sample_id) do nothing
+        """,
+    ),
+    (
+        # The members that the curator sees stay with a box that has an edit after gold.
+        "box_members",
+        f"""
+        insert into {SYNC_SCHEMA}.box_member (sample_id, dataset, members)
+        select box_id, :dataset, members from stage_box
+        where :is_gold
+        on conflict (sample_id) do update
+            set members = excluded.members
+            where box_member.members is distinct from excluded.members
+              and not {_LATER_EDIT.format(box_id="box_member.sample_id")}
+        """,
+    ),
+    (
+        "view_classes",
+        f"""
+        insert into {SYNC_SCHEMA}.view_classes (dataset, class_names)
+        values (:dataset, cast(:class_names as text[]))
+        on conflict (dataset) do update
+            set class_names = excluded.class_names
+            where view_classes.class_names is distinct from excluded.class_names
+        """,
+    ),
+    (
+        "review_tag",
+        f"""
+        insert into {SYNC_SCHEMA}.review_tag (tag_id, collection_id)
+        select cast(:review_tag as uuid), :collection
+        where cast(:review_tag as uuid) is not null
+        on conflict (tag_id) do nothing
         """,
     ),
     (
@@ -531,6 +672,13 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         "removed_box_samples",
         """
         delete from sample where sample_id in (select box_id from removed_box)
+        """,
+    ),
+    (
+        "removed_box_members",
+        f"""
+        delete from {SYNC_SCHEMA}.box_member
+        where sample_id in (select box_id from removed_box)
         """,
     ),
 )
