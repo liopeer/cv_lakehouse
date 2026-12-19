@@ -35,6 +35,7 @@ _CROP_Y_INPUT = "CROP_Y"
 _CROP_WIDTH_INPUT = "CROP_WIDTH"
 _CROP_HEIGHT_INPUT = "CROP_HEIGHT"
 _EMBEDDING_OUTPUT = "EMBEDDING"
+_TEXT_INPUT = "TEXT"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,12 @@ class Embedder(Protocol):
     def embed_images(self, paths: Sequence[str]) -> NDArray[np.float32]: ...
 
     def embed_crops(self, crops: Sequence[Crop]) -> NDArray[np.float32]: ...
+
+
+class TextEmbedder(Protocol):
+    """What the class embeddings need. A test substitutes its own."""
+
+    def embed_texts(self, texts: Sequence[str]) -> NDArray[np.float32]: ...
 
 
 class InferResult(Protocol):
@@ -79,8 +86,8 @@ class InferenceClient(Protocol):
     ) -> InferResult: ...
 
 
-class TritonEmbedder(Embedder):
-    """Embed images and box crops with MobileCLIP, over gRPC."""
+class TritonEmbedder(Embedder, TextEmbedder):
+    """Embed images, box crops and texts with MobileCLIP, over gRPC."""
 
     def __init__(self, url: str, model_name: str = EMBEDDING_MODEL) -> None:
         self._model_name = model_name
@@ -105,6 +112,19 @@ class TritonEmbedder(Embedder):
         return _concatenate_embeddings(
             self._infer(inputs=_crop_inputs(chunk), count=len(chunk))
             for chunk in _split_into_request_chunks(crops)
+        )
+
+    def embed_texts(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        """Embed one text per item, in the order given.
+
+        The server tokenises each text, and cuts it at 77 tokens.
+        """
+        return _concatenate_embeddings(
+            self._infer(
+                inputs=[_bytes_input(name=_TEXT_INPUT, values=chunk)],
+                count=len(chunk),
+            )
+            for chunk in _split_into_request_chunks(texts)
         )
 
     def _infer(
