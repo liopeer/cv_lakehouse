@@ -30,7 +30,7 @@ class CvSettings(LakeSettings):
     # Unset fails the embeddings assets. Silver and gold build without it.
     triton_url: str | None = None
     # The export of `studio/`, such as http://studio-sync:8002. Unset means that the
-    # corrections assets fetch nothing, so a lake with no LightlyStudio still builds.
+    # studio events assets fetch nothing, so a lake with no LightlyStudio still builds.
     studio_export_url: str | None = None
     # The settings directory that the deployment repository mounts, such as
     # /etc/cv-lakehouse/settings. Unset fails the settings assets. See ADR 0025.
@@ -44,8 +44,8 @@ class CvSettings(LakeSettings):
 class CvLakePaths(LakePaths):
     """Add the directories that only the CV lake has."""
 
-    def corrections_dir(self, name: str) -> UPath:
-        return self.root / "bronze" / f"{name}_corrections"
+    def studio_events_dir(self, group: str) -> UPath:
+        return self.studio_dir(f"{group}_events")
 
     def embeddings_dir(self, name: str) -> UPath:
         return self.root / "silver" / f"{name}_embeddings"

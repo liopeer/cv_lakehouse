@@ -495,8 +495,8 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/coverage_rules.parquet   one row per set and class, with `*` expanded
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
-  bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
-    _corrections.json            every event file, with its checksum
+  studio/<group>_events/         the edits and reviews of the curators of one gold group
+    _events.json                 every event file, with its checksum and schema version
     events/<chain>/<id>/events.parquet   one immutable event file
   silver/<dataset>/
     _silver.json                     the current build
@@ -526,7 +526,8 @@ dataset. A curator's edit stays until gold holds it.
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
-2. Materialize `bronze/<dataset>_corrections`. It fetches an event file of the edits.
+2. Materialize `studio/<group>_events`. It fetches an event file of the edits. No gold
+   reads the edits until gold merges `silver/curated`.
 3. Materialize `silver/<dataset>`, `silver/<dataset>_embeddings`, and then
    `gold/current`.
 4. The next sync writes gold. The edited boxes stay as the curator left them.
@@ -592,28 +593,26 @@ has no box, and neither has some larger face.
 
 A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit.
 The export of [studio/](studio/README.md) publishes the logged edits of a dataset as
-event files, and the asset `bronze/<dataset>_corrections` fetches them. See
-[ADR 0014](docs/adr/0014-curator-edits-are-bronze-events.md).
+event files. The asset `studio/<group>_events` fetches the files of one gold group. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
 ```
 
 - An event file is one Parquet file that never changes. It holds one row per edited
-  box: the box as LightlyStudio held it, or a tombstone.
-- Bronze verifies the size and the checksum of a file, and pins them in
-  `_corrections.json`.
+  box: the box as LightlyStudio held it, or a tombstone. Schema version 2 adds reviews.
+- The asset verifies the size, the checksum and the schema version of a file, and pins
+  them in `_events.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
-  fails when the chain breaks, or when the export lists fewer files than bronze holds.
-- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, and
-  silver folds both, so a lost database loses no edit.
+  fails when the chain breaks, or when the export lists fewer files than the asset holds.
+- A new LightlyStudio database starts a new chain. The asset keeps the old chain, so a
+  lost database loses no edit.
+- The data version is a digest of every pinned file.
 - The asset has no upstream asset, so the graph stays acyclic.
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
 Materialize the asset by hand in the UI. Nothing schedules it.
-
-The plan moves the event files out of bronze. A later record feeds them to
-`silver/curated`. The pin rules of ADR 0022 stay.
 
 ## Running it
 
@@ -674,8 +673,8 @@ packages/lakehouse_core/src/lakehouse_core/
   fingerprints.py      the digest behind the code versions
 domains/cv/src/lakehouse_cv/
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
-  sources/           one module per dataset, the registry, and the corrections export
-  transforms/        normalise, apply corrections, embed, write silver, build gold
+  sources/           one module per dataset, the registry, and the studio events export
+  transforms/        normalise, embed, write silver, build gold
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_
