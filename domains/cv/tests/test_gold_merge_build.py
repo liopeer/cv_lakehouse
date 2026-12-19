@@ -36,7 +36,7 @@ from tests.gold_group_lake import (
     derive_fixture_key,
     write_group_lake,
 )
-from tests.gold_merge_fixture import GOLD_MERGE_IMAGES
+from tests.gold_merge_fixture import GOLD_MERGE_IMAGES, make_box
 
 BUILT_AT = datetime(2026, 12, 19, tzinfo=UTC)
 SPECS = [SPEC_BY_NAME[name] for name in GROUP_SETS]
@@ -240,6 +240,92 @@ def test_a_silver_image_without_a_file_fails(store: LakeStore) -> None:
 
     with pytest.raises(expected_exception=ValueError, match="1 silver images"):
         _build(store=store, inputs=inputs)
+
+
+def test_the_same_bytes_in_two_image_sources_are_one_image(store: LakeStore) -> None:
+    sets = ("open_images", "textocr")
+    shared = GroupImage(
+        name="shared",
+        copies=(
+            SilverCopy(
+                dataset="open_images",
+                split="validation",
+                file_name="shared.jpg",
+                boxes=(
+                    make_box(
+                        dataset="open_images", box_id="o-1", class_name="car.n.01"
+                    ),
+                ),
+            ),
+            SilverCopy(
+                dataset="textocr",
+                split="train",
+                file_name="shared.jpg",
+                boxes=(
+                    make_box(dataset="textocr", box_id="t-1", class_name="truck.n.01"),
+                ),
+            ),
+        ),
+    )
+    words = GroupImage(
+        name="words",
+        copies=(SilverCopy(dataset="textocr", split="val", file_name="words.jpg"),),
+    )
+    inputs = write_group_lake(store=store, images=(shared, words), sets=sets)
+
+    build = build_gold_group(
+        store=store,
+        paths=CvLakePaths(store.root),
+        group="open_images",
+        specs=[SPEC_BY_NAME[name] for name in sets],
+        inputs=inputs,
+        code_version="test",
+        built_at=BUILT_AT,
+    )
+
+    build_dir = CvLakePaths(store.root).gold_group_build_dir(
+        group="open_images", build_id=build.manifest.build_id
+    )
+    images = {
+        row["image_key"]: row
+        for row in pq.read_table(
+            str(gold_group_table_file(build_dir=build_dir, table="images"))
+        ).to_pylist()
+    }
+    assert set(images) == {derive_fixture_key("shared"), derive_fixture_key("words")}
+    both = images[derive_fixture_key("shared")]
+    assert both["image_source"] == "open_images"
+    assert both["file_name"] == "validation/shared.jpg"
+    assert both["license"] == SPEC_BY_NAME["open_images"].license
+    assert both["role"] == "val"
+    assert [(r["dataset"], r["split"]) for r in both["source_roles"]] == [
+        ("open_images", "validation"),
+        ("textocr", "train"),
+    ]
+    alone = images[derive_fixture_key("words")]
+    assert alone["image_source"] == "textocr"
+    assert alone["file_name"] == "train_val_images/train_images/words.jpg"
+    assert alone["license"] == SPEC_BY_NAME["textocr"].license
+    assert build.counts is not None
+    assert build.counts.num_merged_images == 1
+    assert build.counts.findings == {FindingCheck.CLASS_CONFLICT.value: 1}
+
+
+def test_a_group_without_the_silver_of_its_image_source_fails(
+    store: LakeStore,
+) -> None:
+    inputs = write_group_lake(store=store)
+
+    with pytest.raises(expected_exception=ValueError, match=r"\['coco'\]"):
+        build_gold_group(
+            store=store,
+            paths=CvLakePaths(store.root),
+            group="coco",
+            specs=[SPEC_BY_NAME["lvis"]],
+            inputs=inputs,
+            code_version="test",
+            built_at=BUILT_AT,
+        )
 
 
 def test_the_coverage_of_an_image_knows_only_the_sets_that_hold_it() -> None:
