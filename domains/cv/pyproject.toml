@@ -29,6 +29,9 @@ dependencies = [
     "uvicorn>=0.52.4",
 ]
 
+[project.scripts]
+cv-lakehouse-fetch-release = "lakehouse_cv.export_fetch.fetch_release:main"
+
 [tool.uv.sources]
 lakehouse-core = { workspace = true }
 

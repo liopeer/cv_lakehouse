@@ -509,6 +509,25 @@ dagster instance concurrency set export_release 1
 
 Run both assets by hand, partition by partition.
 
+To train on a release, fetch it to the training machine. The command reads the lake at
+`CV_LAKEHOUSE_ROOT`, with `CV_LAKEHOUSE_STORAGE_OPTIONS`:
+
+```bash
+make fetch-release SPEC=person_head OUT=/data/person_head RELEASE=1
+cv-lakehouse-fetch-release person_head --out /data/person_head --verify --print-config
+```
+
+- The command checks each release file against its pin, and copies it to
+  `<out>/annotations/`.
+- Each image goes to `<out>/images/<file_name>`. An image with the size of the lake
+  copy stays.
+- `--verify` checks that the sha256 of each image is its image key.
+- `--print-config` prints the data block of a lightly-train COCO object detection
+  config, with the `train` and `val` splits. Its image directory is `<out>/images`.
+- Without a release number, the command takes the latest release.
+- `make sync` installs the command. The code location image does not install it, so run
+  `python -m lakehouse_cv.export_fetch.fetch_release` there.
+
 ### The gold API
 
 A read only HTTP API serves gold, so a consumer needs no access to the lake files.
