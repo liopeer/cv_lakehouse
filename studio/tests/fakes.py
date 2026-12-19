@@ -13,16 +13,20 @@ import pyarrow as pa
 
 from cv_lakehouse_studio.gold_client import (
     EventMarker,
+    ExportClass,
+    ExportSlice,
     GoldClient,
     GoldGroup,
     GoldMeta,
     GoldSlice,
+    ServedExport,
     SilverSet,
     SilverSlice,
     ViewSlice,
 )
 from cv_lakehouse_studio.staging import (
     derive_studio_id,
+    name_export_namespace,
     name_gold_namespace,
     name_read_only_namespace,
 )
@@ -46,6 +50,10 @@ def derive_sample_id(key: str) -> str:
 
 def derive_read_only_sample_id(*, dataset: str, key: str) -> str:
     return derive_studio_id(namespace=name_read_only_namespace(dataset), key=key)
+
+
+def derive_export_sample_id(*, spec: str, key: str) -> str:
+    return derive_studio_id(namespace=name_export_namespace(spec), key=key)
 
 
 # The keys of gold, and the sample ids that LightlyStudio holds for them.
@@ -108,6 +116,45 @@ def make_box(
     }
 
 
+def make_export_box(
+    *,
+    box_id: str,
+    target: str,
+    image_key: str,
+    gold_box_ids: Sequence[str],
+    member_ids: Sequence[str],
+    x: float = 1.0,
+) -> dict:
+    """An export box of the gold boxes `gold_box_ids`, which hold `member_ids`."""
+    return {
+        "box_id": box_id,
+        "image_key": image_key,
+        "class_name": target,
+        "x": x,
+        "y": 2.0,
+        "w": 3.0,
+        "h": 4.0,
+        "origin": "source",
+        "members": [
+            {"dataset": "set", "box_id": member, "gold_box_id": gold_box_id}
+            for member, gold_box_id in zip(member_ids, gold_box_ids, strict=True)
+        ],
+    }
+
+
+@dataclass
+class FakeExport:
+    """The latest build of one export, as `/v1/exports/<spec>/...` serves it."""
+
+    images: list[dict]
+    boxes: list[dict]
+    # Each target and its root synset.
+    classes: dict[str, str] = field(
+        default_factory=lambda: {"head": "head.n.01", "person": "person.n.01"}
+    )
+    last_event: EventMarker | None = None
+
+
 @dataclass
 class FakeSilverSet:
     """The rows of one silver set, as `/v1/silver/<set>/...` serves them."""
@@ -137,6 +184,7 @@ class FakeGoldClient(GoldClient):
     more_images: list[dict] = field(default_factory=list)
     last_event: EventMarker | None = None
     silver_sets: dict[str, FakeSilverSet] = field(default_factory=dict)
+    exports: dict[str, FakeExport] = field(default_factory=dict)
     # The tables of every page that a sync asked for, in order.
     requested_tables: list[str] = field(default_factory=list)
     requested_collapse_to: list[tuple[str, tuple[str, ...]]] = field(
@@ -152,6 +200,19 @@ class FakeGoldClient(GoldClient):
             silver_sets=[
                 SilverSet(dataset=name, build_id="silver", group=GROUP)
                 for name in sorted(self.silver_sets)
+            ],
+            exports=[
+                ServedExport(
+                    spec=spec,
+                    dataset=f"{spec}_EXPORT",
+                    build_id="export",
+                    last_event=export.last_event,
+                    classes=[
+                        ExportClass(label=label, class_name=class_name)
+                        for label, class_name in sorted(export.classes.items())
+                    ],
+                )
+                for spec, export in sorted(self.exports.items())
             ],
         )
 
@@ -171,6 +232,24 @@ class FakeGoldClient(GoldClient):
         view_slice: ViewSlice,
         collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]:
+        if isinstance(view_slice, ExportSlice):
+            assert not collapse_to
+            assert table in ("images", "boxes")
+            self.requested_tables.append(f"exports/{view_slice.spec}/{table}")
+            images = self._select_images(view_slice)
+            image_keys = {image["image_key"] for image in images}
+            if table == "images":
+                yield pa.Table.from_pylist(images, schema=_IMAGE_SCHEMA)
+            else:
+                yield pa.Table.from_pylist(
+                    [
+                        box
+                        for box in self.exports[view_slice.spec].boxes
+                        if box["image_key"] in image_keys
+                    ],
+                    schema=_EXPORT_BOX_SCHEMA,
+                )
+            return
         if isinstance(view_slice, SilverSlice):
             assert not collapse_to
             assert table in ("images", "boxes")
@@ -212,11 +291,12 @@ class FakeGoldClient(GoldClient):
             yield _make_embedding_page(key=key, ids=ids)
 
     def _select_images(self, view_slice: ViewSlice) -> list[dict]:
-        images = (
-            self._list_gold_images(view_slice)
-            if isinstance(view_slice, GoldSlice)
-            else self.silver_sets[view_slice.dataset].images
-        )
+        if isinstance(view_slice, GoldSlice):
+            images = self._list_gold_images(view_slice)
+        elif isinstance(view_slice, ExportSlice):
+            images = self.exports[view_slice.spec].images
+        else:
+            images = self.silver_sets[view_slice.dataset].images
         return [
             image
             for image in images
@@ -285,6 +365,25 @@ _BOX_SCHEMA = pa.schema(
                         pa.field(name="dataset", type=pa.string()),
                         pa.field(name="box_id", type=pa.string()),
                         pa.field(name="iou", type=pa.float64()),
+                    ]
+                )
+            ),
+        ),
+    ]
+)
+
+
+_EXPORT_BOX_SCHEMA = pa.schema(
+    [
+        *(box_field for box_field in _BOX_SCHEMA if box_field.name != "members"),
+        pa.field(
+            name="members",
+            type=pa.list_(
+                pa.struct(
+                    [
+                        pa.field(name="dataset", type=pa.string()),
+                        pa.field(name="box_id", type=pa.string()),
+                        pa.field(name="gold_box_id", type=pa.string()),
                     ]
                 )
             ),

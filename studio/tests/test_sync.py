@@ -514,13 +514,16 @@ def test_the_schema_drops_the_record_of_the_last_write() -> None:
     )
     assert [name for (name,) in tables] == [
         "box_member",
+        "dataset_label",
         "edit_log",
         "event_chain",
         "event_file",
+        "loaded_export_box",
         "loaded_group_box",
         "loaded_image",
         "review_tag",
         "studio_dataset",
+        "studio_export_dataset",
         "studio_group_dataset",
         "studio_read_only_dataset",
         "view_classes",

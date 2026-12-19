@@ -38,7 +38,7 @@ _CREATE_STAGING_TABLES = (
     create temp table stage_box (
         box_id uuid, image_id uuid, label text, confidence double precision,
         x integer, y integer, width integer, height integer, origin text,
-        gold_box_id text, members text[]
+        gold_box_id text, members text[], gold_box_ids text[]
     ) on commit drop
     """,
 )
@@ -76,6 +76,10 @@ def name_read_only_namespace(dataset: str) -> str:
     return f"READONLY/{dataset}"
 
 
+def name_export_namespace(spec: str) -> str:
+    return f"export/{spec}"
+
+
 def derive_studio_id(*, namespace: str, key: str) -> str:
     """Return the sample id of an image key or a box id in a namespace.
 
@@ -93,8 +97,11 @@ def derive_studio_ids(*, namespace: str, keys: pa.ChunkedArray | pa.Array) -> pa
     )
 
 
-def render_member_arrays(members: pa.ChunkedArray | pa.Array) -> pa.Array:
-    """Render the distinct member box ids of each box as a Postgres array literal.
+def render_member_arrays(
+    members: pa.ChunkedArray | pa.Array, field: str = "box_id"
+) -> pa.Array:
+    """Render the distinct ids in `field` of the members of each box as a Postgres
+    array literal.
 
     A confirmation repeats a box id under the set `curated`, so the ids are distinct.
     """
@@ -103,7 +110,7 @@ def render_member_arrays(members: pa.ChunkedArray | pa.Array) -> pa.Array:
             "{"
             + ",".join(
                 '"' + box_id.replace("\\", "\\\\").replace('"', '\\"') + '"'
-                for box_id in sorted({member["box_id"] for member in row or ()})
+                for box_id in sorted({member[field] for member in row or ()})
             )
             + "}"
             for row in members.to_pylist()
@@ -152,6 +159,12 @@ def stage_boxes(*, session: Session, namespace: str, page: pa.Table) -> None:
             "origin": page.column("origin"),
             "gold_box_id": page.column("box_id"),
             "members": render_member_arrays(page.column("members")),
+            # An export box holds the gold boxes of its cluster. A gold box holds none.
+            "gold_box_ids": render_member_arrays(
+                page.column("members"), field="gold_box_id"
+            )
+            if _has_member_field(page=page, field="gold_box_id")
+            else pa.nulls(page.num_rows, type=pa.string()),
         },
     )
 
@@ -175,6 +188,11 @@ def stage_embeddings(*, session: Session, ids: Sequence[str], page: pa.Table) ->
         copy.set_types(["uuid", "vector"])
         for sample_id, vector in zip(ids, vectors, strict=True):
             copy.write_row((UUID(sample_id), vector))
+
+
+def _has_member_field(*, page: pa.Table, field: str) -> bool:
+    member_type = page.schema.field("members").type.value_type
+    return member_type.get_field_index(field) >= 0
 
 
 def _round_to_pixels(column: pa.ChunkedArray) -> pa.Array:

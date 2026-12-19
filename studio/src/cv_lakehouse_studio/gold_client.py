@@ -47,6 +47,25 @@ class SilverSet(BaseModel):
     group: str
 
 
+class ExportClass(BaseModel):
+    """A target of an export, and the synset that an edit of its label takes."""
+
+    label: str
+    class_name: str
+
+
+class ServedExport(BaseModel):
+    """The latest build of one export whose spec has `studio: true`."""
+
+    spec: str
+    # The Studio dataset, `<spec>_EXPORT`.
+    dataset: str
+    build_id: str
+    # The last edit of a curator in the dataset that the export holds.
+    last_event: EventMarker | None = None
+    classes: list[ExportClass]
+
+
 class GoldSlice(BaseModel):
     """The rows of one gold group, or of one shard of it."""
 
@@ -91,7 +110,27 @@ class SilverSlice(BaseModel):
         return f"/v1/silver/{self.dataset}/{table}"
 
 
-type ViewSlice = GoldSlice | SilverSlice
+class ExportSlice(BaseModel):
+    """The rows of the latest build of one export, or of one shard of it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    spec: str
+    shard: int | None = None
+    num_shards: int | None = None
+
+    def to_params(self) -> dict[str, str | int]:
+        return {
+            key: value
+            for key, value in self.model_dump(exclude={"spec"}).items()
+            if value is not None
+        }
+
+    def locate(self, table: str) -> str:
+        return f"/v1/exports/{self.spec}/{table}"
+
+
+type ViewSlice = GoldSlice | SilverSlice | ExportSlice
 
 
 class GoldMeta(BaseModel):
@@ -100,6 +139,8 @@ class GoldMeta(BaseModel):
     groups: list[GoldGroup]
     embedding_model: str | None = None
     silver_sets: list[SilverSet] = []
+    # A gold API before the export views lists none.
+    exports: list[ServedExport] = []
 
 
 class GoldClient(Protocol):

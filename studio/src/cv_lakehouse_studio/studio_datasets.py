@@ -6,9 +6,9 @@
 
 LightlyStudio holds about 1M images per dataset. A gold group at or under the cap is one
 Studio dataset, `gold.<group>`. A larger group is one Studio dataset per shard, such as
-`gold.open_images.2-of-4`. A silver set is the read-only dataset `<set>_READONLY`, with
-shards the same way. A plan is stored once, so an image never moves to another Studio
-dataset.
+`gold.open_images.2-of-4`. A silver set is the read-only dataset `<set>_READONLY`, and
+an export with `studio: true` the dataset `<spec>_EXPORT`, with shards the same way. A
+plan is stored once, so an image never moves to another Studio dataset.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from cv_lakehouse_studio.gold_client import (
+    ExportSlice,
     GoldClient,
     GoldGroup,
     GoldSlice,
@@ -31,6 +32,7 @@ from cv_lakehouse_studio.sync_state import SYNC_SCHEMA
 DEFAULT_MAX_IMAGES_PER_DATASET = 500_000
 GOLD_DATASET_PREFIX = "gold"
 READ_ONLY_SUFFIX = "_READONLY"
+EXPORT_SUFFIX = "_EXPORT"
 
 
 class StudioDataset(BaseModel):
@@ -48,9 +50,18 @@ def name_read_only_dataset(dataset: str) -> str:
     return f"{dataset}{READ_ONLY_SUFFIX}"
 
 
+def name_export_dataset(spec: str) -> str:
+    return f"{spec}{EXPORT_SUFFIX}"
+
+
 def is_read_only(name: str) -> bool:
     """Tell whether a Studio dataset, or a shard of one, shows a silver set."""
     return name.split(".", 1)[0].endswith(READ_ONLY_SUFFIX)
+
+
+def is_export(name: str) -> bool:
+    """Tell whether a dataset of `loaded_image` shows an export."""
+    return "." not in name and name.endswith(EXPORT_SUFFIX)
 
 
 def read_or_plan_studio_datasets(
@@ -114,6 +125,52 @@ def read_or_plan_read_only_datasets(
                 insert into {SYNC_SCHEMA}.studio_read_only_dataset
                     (studio_dataset, silver_set, shard, num_shards)
                 values (:name, :dataset, :shard, :num_shards)
+                """
+            ),
+            {"name": studio.name, **studio.view_slice.model_dump()},
+        )
+    session.commit()
+    return planned
+
+
+def read_or_plan_export_datasets(
+    *, session: Session, client: GoldClient, spec: str, max_images: int
+) -> list[StudioDataset]:
+    """Return the stored plan of the dataset of an export, or plan it."""
+    rows = session.execute(
+        text(
+            f"""
+            select studio_dataset, shard, num_shards
+            from {SYNC_SCHEMA}.studio_export_dataset
+            where spec = :spec
+            order by shard nulls first
+            """
+        ),
+        {"spec": spec},
+    )
+    stored = [
+        StudioDataset(
+            name=name,
+            view_slice=ExportSlice(spec=spec, shard=shard, num_shards=num_shards),
+        )
+        for name, shard, num_shards in rows
+    ]
+    if stored:
+        return stored
+    planned = _plan_shards(
+        client=client,
+        name=name_export_dataset(spec),
+        whole=ExportSlice(spec=spec),
+        max_images=max_images,
+    )
+    for studio in planned:
+        assert isinstance(studio.view_slice, ExportSlice)
+        session.execute(
+            text(
+                f"""
+                insert into {SYNC_SCHEMA}.studio_export_dataset
+                    (studio_dataset, spec, shard, num_shards)
+                values (:name, :spec, :shard, :num_shards)
                 """
             ),
             {"name": studio.name, **studio.view_slice.model_dump()},
