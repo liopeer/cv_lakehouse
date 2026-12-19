@@ -8,7 +8,11 @@ from uuid import UUID
 
 from lightly_studio.database import db_manager
 from lightly_studio.models.annotation.annotation_base import AnnotationType
-from lightly_studio.resolvers import annotation_label_resolver, collection_resolver
+from lightly_studio.resolvers import (
+    annotation_label_resolver,
+    collection_resolver,
+    tag_resolver,
+)
 from lightly_studio.resolvers.annotation_resolver.update_bounding_box import (
     BoundingBoxCoordinates,
 )
@@ -17,6 +21,7 @@ from lightly_studio.services.annotations_service.create_annotation import (
     AnnotationCreateParams,
 )
 
+from cv_lakehouse_studio.sync import REVIEW_TAG
 from tests.fakes import DATASET
 
 
@@ -73,3 +78,39 @@ def draw_box(
         ),
     )
     return str(annotation.sample_id)
+
+
+def _find_review_tag_id() -> UUID:
+    session = db_manager.persistent_session()
+    collection_id = collection_resolver.get_by_name(
+        session=session, name=DATASET, parent_collection_id=None
+    )
+    assert collection_id is not None
+    tag = tag_resolver.get_by_name(
+        session=session, tag_name=REVIEW_TAG, collection_id=collection_id
+    )
+    assert tag is not None
+    return tag.tag_id
+
+
+def tag_image(image_id: str) -> None:
+    """Link the review tag to an image, as the GUI does."""
+    session = db_manager.persistent_session()
+    tag_resolver.add_sample_ids_to_tag_id(
+        session=session, tag_id=_find_review_tag_id(), sample_ids=[UUID(image_id)]
+    )
+    session.commit()
+
+
+def untag_image(image_id: str) -> None:
+    tag_resolver.remove_sample_ids_from_tag_id(
+        session=db_manager.persistent_session(),
+        tag_id=_find_review_tag_id(),
+        sample_ids=[UUID(image_id)],
+    )
+
+
+def delete_review_tag() -> None:
+    tag_resolver.delete(
+        session=db_manager.persistent_session(), tag_id=_find_review_tag_id()
+    )
