@@ -13,14 +13,20 @@ An edit of a curator in a gold dataset wins until gold holds it. The triggers of
 `sync_state` log every edit, and the sync leaves a box that has an edit after the last
 one that gold holds. A read-only dataset of a silver set takes no edit: each run writes
 it in full, and erases every edit (ADR 0028 rule 33).
+
+An export dataset shows the latest build of an export with `studio: true`, and takes
+edits as a gold dataset does. A new build samples other images, so an image that the
+build lacks leaves, unless the log holds an entry of it after the last event that the
+export holds (ADR 0029).
 """
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import cast
 
 import pyarrow as pa
@@ -31,6 +37,7 @@ from cv_lakehouse_studio.gold_client import (
     EventMarker,
     GoldClient,
     GoldGroup,
+    ServedExport,
     ViewSlice,
 )
 from cv_lakehouse_studio.scaffolding import (
@@ -42,6 +49,7 @@ from cv_lakehouse_studio.staging import (
     create_embedding_staging_table,
     create_staging_tables,
     derive_studio_ids,
+    name_export_namespace,
     name_gold_namespace,
     name_read_only_namespace,
     stage_boxes,
@@ -51,6 +59,7 @@ from cv_lakehouse_studio.staging import (
 )
 from cv_lakehouse_studio.studio_datasets import (
     StudioDataset,
+    name_export_dataset,
     name_group_dataset,
     name_read_only_dataset,
 )
@@ -75,24 +84,44 @@ REVIEW_TAG = "lakehouse/reviewed"
 READ_ONLY_LOG_SEQUENCE = 2**63 - 1
 
 
+class ViewKind(StrEnum):
+    GOLD = "gold"
+    READ_ONLY = "read_only"
+    EXPORT = "export"
+
+
 @dataclass(frozen=True)
 class StudioView:
-    """What the sync writes into the Studio datasets of one gold group or silver set."""
+    """What the sync writes into the Studio datasets of one gold group, silver set or
+    export.
+    """
 
-    # The dataset of `loaded_image`, such as `gold.coco` or `lvis_READONLY`. Every
-    # shard shares it.
+    # The dataset of `loaded_image`, such as `gold.coco`, `lvis_READONLY` or
+    # `person_head_EXPORT`. Every shard shares it.
     loaded_dataset: str
     namespace: str
-    # The gold group, or None for a read-only view.
+    kind: ViewKind
+    # The gold group, or None for a read-only view and an export.
     gold_group: str | None
-    # The last edit that gold holds. A read-only view holds every edit, as it erases
-    # them.
+    # The last edit that the lake holds. A read-only view holds every edit, as it
+    # erases them.
     last_event: EventMarker | None
-    is_read_only: bool
+    # The labels of the boxes.
     class_names: Sequence[str]
     # Map each box to the nearest of these classes. Empty keeps the class of the box.
     collapse_to: Sequence[str]
     embedding_model: str | None
+    # The synset of each label that is no synset itself, such as a target of an export.
+    label_classes: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def is_read_only(self) -> bool:
+        return self.kind == ViewKind.READ_ONLY
+
+    @property
+    def review_class_names(self) -> list[str]:
+        """The synsets that a review of an image of the view states."""
+        return [self.label_classes.get(name, name) for name in self.class_names]
 
 
 @dataclass(frozen=True)
@@ -103,6 +132,7 @@ class SyncReport:
     num_updated_boxes: int
     num_removed_boxes: int
     num_embeddings: int
+    num_removed_images: int = 0
 
 
 def find_gold_log_sequence(session: Session, last_event: EventMarker | None) -> int:
@@ -133,9 +163,9 @@ def sync_group(
     view = StudioView(
         loaded_dataset=name_group_dataset(group.group),
         namespace=name_gold_namespace(group.group),
+        kind=ViewKind.GOLD,
         gold_group=group.group,
         last_event=group.last_event,
-        is_read_only=False,
         class_names=class_names,
         collapse_to=class_names,
         embedding_model=embedding_model,
@@ -162,12 +192,41 @@ def sync_read_only_set(
     view = StudioView(
         loaded_dataset=name_read_only_dataset(dataset),
         namespace=name_read_only_namespace(dataset),
+        kind=ViewKind.READ_ONLY,
         gold_group=None,
         last_event=None,
-        is_read_only=True,
         class_names=class_names,
         collapse_to=(),
         embedding_model=None,
+    )
+    return sync_view(
+        client=client,
+        view=view,
+        studio_dataset=studio_dataset,
+        image_base=image_base,
+        statement_timeout_seconds=statement_timeout_seconds,
+    )
+
+
+def sync_export(
+    *,
+    client: GoldClient,
+    export: ServedExport,
+    studio_dataset: StudioDataset,
+    image_base: str,
+    statement_timeout_seconds: float,
+) -> SyncReport:
+    """Overwrite one Studio dataset of an export, with its targets as the labels."""
+    view = StudioView(
+        loaded_dataset=name_export_dataset(export.spec),
+        namespace=name_export_namespace(export.spec),
+        kind=ViewKind.EXPORT,
+        gold_group=None,
+        last_event=export.last_event,
+        class_names=[item.label for item in export.classes],
+        collapse_to=(),
+        embedding_model=None,
+        label_classes={item.label: item.class_name for item in export.classes},
     )
     return sync_view(
         client=client,
@@ -231,8 +290,12 @@ def sync_view(
     parameters = {
         "dataset": view.loaded_dataset,
         "group": view.gold_group,
-        "is_gold": not view.is_read_only,
-        "class_names": list(class_names),
+        "is_gold": view.kind == ViewKind.GOLD,
+        "is_export": view.kind == ViewKind.EXPORT,
+        "is_editable": not view.is_read_only,
+        "review_class_names": view.review_class_names,
+        "labels": list(view.label_classes),
+        "label_classes": list(view.label_classes.values()),
         "review_tag": scaffold.tag_ids.get(REVIEW_TAG),
         "image_base": image_base.rstrip("/"),
         "collection": scaffold.collection_id,
@@ -272,6 +335,7 @@ def sync_view(
         num_updated_boxes=counts["changed_box_table"],
         num_removed_boxes=counts["removed_box_samples"],
         num_embeddings=num_embeddings,
+        num_removed_images=counts["removed_images"],
     )
 
 
@@ -469,12 +533,26 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        # The gold boxes of an export box stay with a box that has an edit after the
+        # export.
+        "loaded_export_boxes",
+        f"""
+        insert into {SYNC_SCHEMA}.loaded_export_box (sample_id, dataset, gold_box_ids)
+        select box_id, :dataset, gold_box_ids from stage_box
+        where :is_export
+        on conflict (sample_id) do update
+            set gold_box_ids = excluded.gold_box_ids
+            where loaded_export_box.gold_box_ids is distinct from excluded.gold_box_ids
+              and not {_LATER_EDIT.format(box_id="loaded_export_box.sample_id")}
+        """,
+    ),
+    (
         # The members that the curator sees stay with a box that has an edit after gold.
         "box_members",
         f"""
         insert into {SYNC_SCHEMA}.box_member (sample_id, dataset, members)
         select box_id, :dataset, members from stage_box
-        where :is_gold
+        where :is_editable
         on conflict (sample_id) do update
             set members = excluded.members
             where box_member.members is distinct from excluded.members
@@ -485,10 +563,22 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         "view_classes",
         f"""
         insert into {SYNC_SCHEMA}.view_classes (dataset, class_names)
-        values (:dataset, cast(:class_names as text[]))
+        values (:dataset, cast(:review_class_names as text[]))
         on conflict (dataset) do update
             set class_names = excluded.class_names
             where view_classes.class_names is distinct from excluded.class_names
+        """,
+    ),
+    (
+        "dataset_labels",
+        f"""
+        insert into {SYNC_SCHEMA}.dataset_label (dataset, label_name, class_name)
+        select :dataset, label, class_name
+        from unnest(cast(:labels as text[]), cast(:label_classes as text[]))
+            as given (label, class_name)
+        on conflict (dataset, label_name) do update
+            set class_name = excluded.class_name
+            where dataset_label.class_name <> excluded.class_name
         """,
     ),
     (
@@ -592,15 +682,41 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        # An image of an export dataset that the latest build lacks, with no log entry
+        # after the export.
+        "removed_image_table",
+        f"""
+        create temp table removed_image on commit drop as
+        select image.sample_id as image_id
+        from image
+        join sample using (sample_id)
+        where :is_export
+          and sample.collection_id = :collection
+          and not exists (
+                select from stage_image staged where staged.image_id = image.sample_id
+            )
+          and not exists (
+                select from {SYNC_SCHEMA}.edit_log edit
+                where edit.image_id = image.sample_id
+                  and edit.sequence
+                      > current_setting('{GOLD_LOG_SEQUENCE_SETTING}')::bigint
+            )
+        """,
+    ),
+    (
         # A box on an image of the slice that gold does not hold, and that no curator
-        # edited after gold.
+        # edited after gold. Every box of a removed image goes too.
         "removed_box_table",
         f"""
         create temp table removed_box on commit drop as
         select base.sample_id as box_id, base.parent_sample_id as image_id
         from annotation_base base
         join object_detection_annotation detection using (sample_id)
-        join stage_image image on image.image_id = base.parent_sample_id
+        join (
+            select image_id from stage_image
+            union all
+            select image_id from removed_image
+        ) image on image.image_id = base.parent_sample_id
         where not exists (
                 select from stage_box staged where staged.box_id = base.sample_id
             )
@@ -681,6 +797,80 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         f"""
         delete from {SYNC_SCHEMA}.box_member
         where sample_id in (select box_id from removed_box)
+        """,
+    ),
+    (
+        "removed_export_boxes",
+        f"""
+        delete from {SYNC_SCHEMA}.loaded_export_box
+        where sample_id in (select box_id from removed_box)
+        """,
+    ),
+    (
+        # An image that still holds an annotation or a caption stays.
+        "kept_images",
+        """
+        delete from removed_image removed
+        where exists (
+                select from annotation_base base
+                where base.parent_sample_id = removed.image_id
+            )
+           or exists (
+                select from caption where caption.parent_sample_id = removed.image_id
+            )
+        """,
+    ),
+    (
+        "removed_image_tags",
+        """
+        delete from sampletaglinktable
+        where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_image_coverage",
+        """
+        delete from annotation_collection_coverage
+        where parent_sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_image_vectors",
+        """
+        delete from sample_embedding
+        where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_image_metrics",
+        """
+        delete from evaluation_sample_metric
+        where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_image_metadata",
+        """
+        delete from metadata where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_image_rows",
+        """
+        delete from image where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_images",
+        """
+        delete from sample where sample_id in (select image_id from removed_image)
+        """,
+    ),
+    (
+        "removed_loaded_images",
+        f"""
+        delete from {SYNC_SCHEMA}.loaded_image
+        where image_id in (select image_id from removed_image)
         """,
     ),
 )

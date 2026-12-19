@@ -48,12 +48,19 @@ def delete_box(box_id: str) -> None:
 
 
 def draw_box(
-    *, image_id: str, label_name: str, x: int, y: int, width: int, height: int
+    *,
+    image_id: str,
+    label_name: str,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    dataset: str = DATASET,
 ) -> str:
     """Draw a box with no annotation source selected. Return the id it got."""
     session = db_manager.persistent_session()
     collection_id = collection_resolver.get_by_name(
-        session=session, name=DATASET, parent_collection_id=None
+        session=session, name=dataset, parent_collection_id=None
     )
     assert collection_id is not None
     collection = collection_resolver.get_by_id(
@@ -80,10 +87,10 @@ def draw_box(
     return str(annotation.sample_id)
 
 
-def _find_tag_id(tag_name: str) -> UUID:
+def _find_tag_id(tag_name: str, dataset: str = DATASET) -> UUID:
     session = db_manager.persistent_session()
     collection_id = collection_resolver.get_by_name(
-        session=session, name=DATASET, parent_collection_id=None
+        session=session, name=dataset, parent_collection_id=None
     )
     assert collection_id is not None
     tag = tag_resolver.get_by_name(
@@ -93,11 +100,15 @@ def _find_tag_id(tag_name: str) -> UUID:
     return tag.tag_id
 
 
-def tag_image(image_id: str, tag_name: str = REVIEW_TAG) -> None:
+def tag_image(
+    image_id: str, tag_name: str = REVIEW_TAG, dataset: str = DATASET
+) -> None:
     """Link a tag to an image, as the GUI does."""
     session = db_manager.persistent_session()
     tag_resolver.add_sample_ids_to_tag_id(
-        session=session, tag_id=_find_tag_id(tag_name), sample_ids=[UUID(image_id)]
+        session=session,
+        tag_id=_find_tag_id(tag_name=tag_name, dataset=dataset),
+        sample_ids=[UUID(image_id)],
     )
     session.commit()
 

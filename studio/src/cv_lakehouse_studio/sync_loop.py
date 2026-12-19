@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Sync every gold group and every read-only silver set into LightlyStudio, then sleep.
+"""Sync every gold group, every read-only silver set and every studio export into
+LightlyStudio, then sleep.
 
 `sync_service` starts this loop beside the export. The LightlyStudio server owns the
 schema: it runs the migrations when it starts. This loop only writes while the database
@@ -21,6 +22,7 @@ from lightly_studio.database import db_manager, db_migrations
 from cv_lakehouse_studio.gold_client import GoldClient, HttpGoldClient
 from cv_lakehouse_studio.studio_datasets import (
     DEFAULT_MAX_IMAGES_PER_DATASET,
+    read_or_plan_export_datasets,
     read_or_plan_read_only_datasets,
     read_or_plan_studio_datasets,
 )
@@ -28,6 +30,7 @@ from cv_lakehouse_studio.studio_settings import StudioSettings
 from cv_lakehouse_studio.sync import (
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     SyncReport,
+    sync_export,
     sync_group,
     sync_read_only_set,
 )
@@ -68,11 +71,13 @@ def sync_every_group(
     statement_timeout_seconds: float = DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     read_only_sets: Sequence[str] | None = (),
 ) -> list[SyncReport]:
-    """Overwrite every Studio dataset of every gold group, then the read-only views.
+    """Overwrite every Studio dataset of every gold group, then the read-only views,
+    then the exports.
 
     `read_only_sets` names the silver sets to show read-only. None shows every set that
     the API serves. The caller connects `db_manager` first. The Studio datasets of the
-    silver datasets from before the groups stay as they are.
+    silver datasets from before the groups stay as they are, and so does the dataset of
+    an export that the API no longer serves.
     """
     session = db_manager.persistent_session()
     create_sync_schema(session)
@@ -112,6 +117,19 @@ def sync_every_group(
                 dataset=silver_set.dataset,
                 studio_dataset=studio_dataset,
                 class_names=silver_classes,
+                image_base=image_base,
+                statement_timeout_seconds=statement_timeout_seconds,
+            )
+            logger.info(f"Synced {report}")
+            reports.append(report)
+    for export in meta.exports:
+        for studio_dataset in read_or_plan_export_datasets(
+            session=session, client=client, spec=export.spec, max_images=max_images
+        ):
+            report = sync_export(
+                client=client,
+                export=export,
+                studio_dataset=studio_dataset,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
             )

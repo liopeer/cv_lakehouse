@@ -8,6 +8,9 @@ import pyarrow as pa
 from cv_lakehouse_studio.gold_client import (
     ARROW_STREAM_MEDIA_TYPE,
     NEXT_AFTER_HEADER,
+    EventMarker,
+    ExportSlice,
+    GoldMeta,
     GoldSlice,
     HttpGoldClient,
     SilverSlice,
@@ -182,3 +185,56 @@ def test_a_silver_slice_reaches_the_silver_endpoints_without_a_release() -> None
     ]
     assert dict(requests[0].url.params) == {"shard": "0", "num_shards": "2"}
     assert "release" not in requests[1].url.params
+
+
+def test_an_export_slice_reaches_the_export_endpoints_without_a_release() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/count"):
+            return httpx.Response(status_code=200, json={"count": 3})
+        return httpx.Response(status_code=200, content=_serialize(["a"]))
+
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(respond),
+    )
+    export_slice = ExportSlice(spec="person_head", shard=1, num_shards=2)
+    assert client.count_images(export_slice) == 3
+    list(client.iter_pages(table="boxes", view_slice=export_slice))
+
+    assert [request.url.path for request in requests] == [
+        "/v1/exports/person_head/images/count",
+        "/v1/exports/person_head/boxes",
+    ]
+    assert dict(requests[0].url.params) == {"shard": "1", "num_shards": "2"}
+    assert "release" not in requests[1].url.params
+
+
+def test_meta_parses_the_studio_exports() -> None:
+    meta = GoldMeta.model_validate(
+        {
+            "groups": [],
+            "exports": [
+                {
+                    "spec": "person_head",
+                    "dataset": "person_head_EXPORT",
+                    "build_id": "e1",
+                    "fingerprint": "f",
+                    "last_event": {"chain_id": "c", "log_sequence": 4},
+                    "classes": [{"label": "head", "class_name": "head.n.01"}],
+                }
+            ],
+        }
+    )
+    (export,) = meta.exports
+    assert export.last_event == EventMarker(chain_id="c", log_sequence=4)
+    assert [(item.label, item.class_name) for item in export.classes] == [
+        ("head", "head.n.01")
+    ]
+    # A gold API before the export views lists none.
+    assert GoldMeta.model_validate({"groups": []}).exports == []

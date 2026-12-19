@@ -66,6 +66,22 @@ Each silver set that the gold API serves is also the read-only dataset
 - `CV_LAKEHOUSE_STUDIO_READ_ONLY_SETS` limits the sets. Open Images alone has about 2M
   images.
 
+Each export whose spec has `studio: true` is also the editable dataset `<spec>_EXPORT`.
+It shows the latest export build that the gold API serves. See
+[ADR 0029](../docs/adr/0029-an-export-is-edited-through-the-curated-set.md).
+
+- The labels are the targets of the spec, such as `head`. `lakehouse_sync.dataset_label`
+  maps each label to its root synset, the first synset of the target, and
+  `lakehouse_sync.view_classes` holds the root synsets.
+- An image carries the tag `role/<split>` of its export split.
+- The id of a sample is a digest of `export/<spec>/<key>`, so it never meets a sample of
+  gold.
+- `lakehouse_sync.box_member` holds the silver members of each export box, and
+  `lakehouse_sync.loaded_export_box` the gold boxes in it.
+- An image that the latest build lacks is deleted, unless the log holds an entry of it
+  after `last_event` of the export in `/v1/meta`.
+- It gets no vector. The dataset of a spec that loses `studio: true` stays as it is.
+
 Every run writes every image and every box of gold, and keeps no record of what it
 wrote. It updates a row in place by its id, so a run of the same gold changes nothing.
 
@@ -103,6 +119,8 @@ The sync counts the images when it first sees a group, and stores the plan in
 never moves to another LightlyStudio dataset. The edits of every part come under the
 dataset `gold.<group>`. A read-only dataset splits the same way, such as
 `open_images_READONLY.2-of-4`, with its plan in `lakehouse_sync.studio_read_only_dataset`.
+An export dataset too, such as `person_head_EXPORT.1-of-2`, with its plan in
+`lakehouse_sync.studio_export_dataset`.
 
 ## The export
 

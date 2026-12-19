@@ -103,6 +103,34 @@ _STATEMENTS = (
         collection_id uuid not null
     )
     """,
+    # How an export maps onto Studio datasets. A row is written once.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.studio_export_dataset (
+        studio_dataset text primary key,
+        spec text not null,
+        shard integer,
+        num_shards integer
+    )
+    """,
+    # The synset that each label of a dataset stands for, by the dataset of
+    # `loaded_image`. A label of an export names a target, and an edit takes the root
+    # synset of the target.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.dataset_label (
+        dataset text not null,
+        label_name text not null,
+        class_name text not null,
+        primary key (dataset, label_name)
+    )
+    """,
+    # The gold boxes of every box sample of an export dataset. A review confirms them.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.loaded_export_box (
+        sample_id uuid primary key,
+        dataset text not null,
+        gold_box_ids text[] not null
+    )
+    """,
     # The gold identity of every image that the sync wrote. The export names the image
     # of an event with it. An image of a group dataset has the dataset `gold.<group>`,
     # its role as the split, and its image key as the file name.
