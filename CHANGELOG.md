@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.13.0](https://github.com/liopeer/cv_lakehouse/compare/v0.12.0...v0.13.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cv:** write synsets in silver and keep the target synsets in gold ([#104](https://github.com/liopeer/cv_lakehouse/issues/104))
+
+### Features
+
+* **cv:** add config/class_embeddings ([#113](https://github.com/liopeer/cv_lakehouse/issues/113)) ([3b4300c](https://github.com/liopeer/cv_lakehouse/commit/3b4300c475df8bcb424f453d3a1c6929baf91972))
+* **cv:** add part_of edges for faces, heads and vehicles ([#117](https://github.com/liopeer/cv_lakehouse/issues/117)) ([15dc6e5](https://github.com/liopeer/cv_lakehouse/commit/15dc6e5f5ae62caca64de4bc234381572fea5567))
+* **cv:** embed images and crops by their bytes ([#102](https://github.com/liopeer/cv_lakehouse/issues/102)) ([2c2cc6f](https://github.com/liopeer/cv_lakehouse/commit/2c2cc6f12c9a430d1d231d0bc6ea20f6d55add98))
+* **cv:** embed text with the triton text encoder ([#112](https://github.com/liopeer/cv_lakehouse/issues/112)) ([22949b5](https://github.com/liopeer/cv_lakehouse/commit/22949b5de9fba1ca4d9296df217107d8f1b2c75c))
+* **cv:** find near duplicate images across pixel groups ([#103](https://github.com/liopeer/cv_lakehouse/issues/103)) ([a0eee02](https://github.com/liopeer/cv_lakehouse/commit/a0eee029dfedee9524a9de13ce7372b8c812bd0a))
+* **cv:** pin the deployment settings as config assets ([#105](https://github.com/liopeer/cv_lakehouse/issues/105)) ([357316c](https://github.com/liopeer/cv_lakehouse/commit/357316ccb2272e8e8a74771ab6186663225a1f54))
+* **cv:** write synsets in silver and keep the target synsets in gold ([#104](https://github.com/liopeer/cv_lakehouse/issues/104)) ([242b588](https://github.com/liopeer/cv_lakehouse/commit/242b5881eb4bf74727e2a7686c2e65e5ceadf719))
+* **cv:** write the coverage claims of each publisher in silver ([#107](https://github.com/liopeer/cv_lakehouse/issues/107)) ([f91eab1](https://github.com/liopeer/cv_lakehouse/commit/f91eab1e8beadbbbd8ba704a9e4b9c5e02156e8f))
+
+
+### Bug Fixes
+
+* **cv:** find the wordnet dict where its archive unpacks ([#115](https://github.com/liopeer/cv_lakehouse/issues/115)) ([abf1b4e](https://github.com/liopeer/cv_lakehouse/commit/abf1b4e5a9dccb2e47c16086e3e560d0fbc804ac))
+
 ## [0.12.0](https://github.com/liopeer/cv_lakehouse/compare/v0.11.0...v0.12.0) (2026-12-19)
 
 
