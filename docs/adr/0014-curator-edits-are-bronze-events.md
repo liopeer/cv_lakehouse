@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0014: Curator edits are bronze events
 
-- Status: accepted
+- Status: superseded by 0028
 - Date: 2026-10-10
 
 ## Context
