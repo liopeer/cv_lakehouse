@@ -10,9 +10,8 @@ import pytest
 
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.export_specs import CoveragePolicy, ExportFilters
-from lakehouse_cv.transforms.export_collapse import ExportBox
 from lakehouse_cv.transforms.export_coverage import ImageLabels, label_image
-from tests.export_fixture import IMAGE_KEY
+from tests.export_fixture import make_export_box
 
 EXHAUSTIVE = CoverageStatus.EXHAUSTIVE
 ABSENT = CoverageStatus.ABSENT
@@ -27,30 +26,6 @@ LEFT_OUT = "left out"
 NEITHER = "neither"
 NEG = "neg"
 NOT_EXHAUSTIVE = "not exhaustive"
-
-
-def make_export_box(
-    *,
-    box_id: str = "b1",
-    target: str = "person",
-    side: float = 100.0,
-    contested: bool = False,
-    commercial_use: bool = True,
-) -> ExportBox:
-    return ExportBox(
-        box_id=box_id,
-        image_key=IMAGE_KEY,
-        target=target,
-        class_name="person.n.01",
-        dataset="coco",
-        x=0.0,
-        y=0.0,
-        w=side,
-        h=side,
-        members=(),
-        contested=contested,
-        commercial_use=commercial_use,
-    )
 
 
 def _describe(labels: ImageLabels | None) -> str:
