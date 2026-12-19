@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Query gold over HTTP on the fixture lake."""
+"""Query the gold groups over HTTP."""
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pyarrow as pa
@@ -12,53 +11,38 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-from lakehouse_cv.contract.gold_tables import (
-    GOLD_BOX_SCHEMA,
-    GOLD_CROP_EMBEDDING_SCHEMA,
+from lakehouse_core.manifest_files import write_manifest
+from lakehouse_cv.contract.deployment_settings import StudioClassSettings
+from lakehouse_cv.contract.gold_tables import GROUP_BOX_SCHEMA, gold_group_table_file
+from lakehouse_cv.contract.manifests import (
+    GOLD_MANIFEST,
+    MEDIA_MANIFEST,
+    MediaVectorsManifest,
+    build_dir,
 )
-from lakehouse_cv.contract.silver_tables import boxes_file
-from lakehouse_cv.defs import silver as silver_defs
-from lakehouse_cv.defs import silver_embeddings as embeddings_defs
+from lakehouse_cv.contract.media_tables import (
+    MEDIA_CROP_EMBEDDING_SCHEMA,
+    MEDIA_IMAGE_EMBEDDING_SCHEMA,
+    vectors_file,
+)
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.gold_api.app import create_app
 from lakehouse_cv.gold_api.arrow_responses import (
     ARROW_STREAM_MEDIA_TYPE,
     NEXT_AFTER_HEADER,
 )
-from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
-from lakehouse_cv.transforms.embeddings import EMBEDDING_DIMENSION
-from tests.lake_runs import (
-    DATASETS,
-    build_fixture_gold,
-    find_silver_files,
-    materialize_assets,
-    materialize_inputs,
-)
+from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
+from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
+from tests.gold_group_lake import build_fixture_group, derive_fixture_key
 
-SPECS = [source.spec for source in SOURCE_BY_NAME.values()]
-FIRST_BUILD = datetime(2026, 1, 1, tzinfo=UTC)
 ARROW = {"Accept": ARROW_STREAM_MEDIA_TYPE}
+NUM_BOXES = 19
 
 
 @pytest.fixture
-def client(
-    embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
-) -> TestClient:
-    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
-    materialize_assets(
-        lake=embedding_lake,
-        assets=[
-            *(silver_defs.build_silver_asset(name) for name in DATASETS),
-            *(embeddings_defs.build_embeddings_asset(name) for name in DATASETS),
-        ],
-    )
-    build_fixture_gold(
-        lake=embedding_lake,
-        specs=SPECS,
-        code_version="test",
-        built_at=FIRST_BUILD,
-    )
-    return TestClient(create_app(embedding_lake.store))
+def client(lake: CvLakeResource) -> TestClient:
+    build_fixture_group(store=lake.store)
+    return TestClient(create_app(lake.store))
 
 
 def _rows(client: TestClient, path: str, **params: object) -> list[dict]:
@@ -68,86 +52,160 @@ def _rows(client: TestClient, path: str, **params: object) -> list[dict]:
     return response.json()["rows"]
 
 
+def _write_vectors(*, lake: CvLakeResource, name: str, table: pa.Table) -> None:
+    layer_dir = lake.paths.media_dir(name)
+    path = vectors_file(build_dir(layer_dir=layer_dir, build_id="v1"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, str(path))
+    write_manifest(
+        path=layer_dir / MEDIA_MANIFEST,
+        manifest=MediaVectorsManifest(
+            build_id="v1",
+            code_version="test",
+            embedding_model="mobileclip_s0",
+            embedding_version="1/pillow-torchvision-1",
+        ),
+    )
+
+
 def test_the_api_answers_503_before_gold_exists(lake: CvLakeResource) -> None:
     client = TestClient(create_app(lake.store))
-    assert client.get("/healthz").json() == {"status": "ok"}
     assert client.get("/v1/meta").status_code == 503
-    assert client.get("/v1/boxes").status_code == 503
+    assert client.get("/v1/images", params={"release": "draft"}).status_code == 503
+    assert client.get("/v1/classes").json() == []
 
 
-def test_meta_is_the_gold_manifest(client: TestClient) -> None:
+def test_meta_names_every_gold_group(client: TestClient) -> None:
     meta = client.get("/v1/meta").json()
-    assert "version" not in meta
-    assert {dataset["dataset"] for dataset in meta["datasets"]} == set(DATASETS)
-    assert {dataset["embedding_model"] for dataset in meta["datasets"]} == {
-        "mobileclip_s0"
-    }
+    assert [group["group"] for group in meta["groups"]] == ["coco"]
+    assert [item["dataset"] for item in meta["groups"][0]["inputs"]] == [
+        "coco",
+        "coco_wholebody",
+        "lvis",
+    ]
+    assert meta["embedding_model"] is None
 
 
 def test_a_parameter_of_the_past_is_rejected(client: TestClient) -> None:
-    """Gold holds no history, so it cannot tell what changed since a time."""
-    response = client.get(
-        url="/v1/boxes",
-        params={"release": "draft", "changed_since": "2026-01-01T00:00:00Z"},
+    for name in ("dataset", "split"):
+        response = client.get("/v1/images", params={"release": "draft", name: "coco"})
+        assert response.status_code == 422
+
+
+def test_classes_are_the_classes_of_the_boxes(client: TestClient) -> None:
+    names = [row["class_name"] for row in client.get("/v1/classes").json()]
+    assert "baby.n.01" in names
+    assert names == sorted(names)
+    assert client.get("/v1/classes", params={"group": "wider_face"}).json() == []
+
+
+def test_the_studio_classes_come_from_config_studio(
+    client: TestClient, lake: CvLakeResource
+) -> None:
+    # Without config/studio, the targets of the classes: the fixture has none.
+    assert client.get("/v1/studio_classes").json() == []
+    pin_settings(
+        layer_dir=lake.paths.config_dir("studio"),
+        source=SettingsFile(
+            path=Path("studio.yaml"),
+            size=0,
+            sha256="",
+            settings=StudioClassSettings(classes=["person.n.01", "head.n.01"]),
+        ),
+        code_version="test",
     )
-    assert response.status_code == 422
-
-
-def test_classes_are_the_targets_of_gold(client: TestClient) -> None:
-    """A consumer that creates labels needs every class, also one with no box yet."""
-    classes = client.get("/v1/classes").json()
-    assert classes[1] == {"class_name": "head.n.01", "display_name": "head"}
-    assert [entry["class_name"] for entry in classes] == [
-        "face.n.01",
-        "head.n.01",
-        "license_plate.n.01",
-        "person.n.01",
-        "word.n.01",
+    assert client.get("/v1/studio_classes").json() == [
+        {"class_name": "person.n.01", "display_name": "person.n.01"},
+        {"class_name": "head.n.01", "display_name": "head.n.01"},
     ]
 
 
-def test_classes_are_empty_before_gold(lake: CvLakeResource) -> None:
-    assert TestClient(create_app(lake.store)).get("/v1/classes").json() == []
-
-
-def test_images_and_boxes_come_unfiltered(client: TestClient) -> None:
-    assert len(_rows(client=client, path="/v1/images")) == 14
-    assert len(_rows(client=client, path="/v1/boxes")) == 21
-
-
-@pytest.mark.parametrize(
-    argnames=("params", "expected"),
-    argvalues=[
-        ({"dataset": "pp4av"}, 3),
-        ({"dataset": ["pp4av", "wider_face"]}, 5),
-        ({"role": "test"}, 5),
-        ({"role": ["val", "test"]}, 9),
-        ({"split": "fisheye"}, 1),
-        ({"dataset": "open_images", "role": "val"}, 2),
-        ({"class_name": "license_plate.n.01"}, 4),
-        ({"class_name": "person.n.01"}, 5),
-        # Gold holds no `other.n.01` box.
-        ({"class_name": ["face.n.01", "other.n.01"]}, 7),
-        ({"commercial_use": "true"}, 9),
-        ({"dataset": "no_such_dataset"}, 0),
-    ],
-)
-def test_boxes_filter(client: TestClient, params: dict, expected: int) -> None:
-    assert len(_rows(client=client, path="/v1/boxes", **params)) == expected
-
-
-def test_a_parameter_the_table_lacks_is_rejected(client: TestClient) -> None:
-    assert (
-        client.get(url="/v1/images", params={"class_name": "face"}).status_code == 422
+def test_boxes_collapse_to_the_nearest_given_class(client: TestClient) -> None:
+    rows = _rows(
+        client=client, path="/v1/boxes", collapse_to=["person.n.01"], limit=1000
     )
-    assert client.get(url="/v1/boxes", params={"limit": 0}).status_code == 422
+    # A baby is a person. A car, a truck, a face and a head have no person above them.
+    assert {row["class_name"] for row in rows} == {"person.n.01"}
+    every = {row["box_id"]: row["class_name"] for row in _rows(client, "/v1/boxes")}
+    assert {row["box_id"] for row in rows} == {
+        box_id
+        for box_id, class_name in every.items()
+        if class_name in ("person.n.01", "baby.n.01")
+    }
+
+
+def test_boxes_filter_by_group_source_class_and_licence(client: TestClient) -> None:
+    assert len(_rows(client=client, path="/v1/boxes")) == NUM_BOXES
+    assert _rows(client=client, path="/v1/boxes", group="wider_face") == []
+    assert len(_rows(client=client, path="/v1/boxes", group="coco")) == NUM_BOXES
+    faces = _rows(client=client, path="/v1/boxes", class_name="face.n.01")
+    assert {row["class_name"] for row in faces} == {"face.n.01"}
+    assert _rows(client=client, path="/v1/boxes", commercial_use=True) == []
+    # Only coco holds the image `single`.
+    single = derive_fixture_key("single")
+    only_wholebody = _rows(client=client, path="/v1/images", source="coco_wholebody")
+    assert single not in {row["image_key"] for row in only_wholebody}
+    assert single in {row["image_key"] for row in _rows(client, "/v1/images")}
+
+
+def test_a_box_role_filter_follows_its_image(client: TestClient) -> None:
+    val = _rows(client=client, path="/v1/boxes", role="val")
+    assert [row["box_id"] for row in val] == ["d-b"]
+    train = _rows(client=client, path="/v1/boxes", role="train")
+    assert len(train) == NUM_BOXES - 1
+
+
+def test_a_box_takes_the_role_of_its_image_in_its_own_group(
+    client: TestClient, lake: CvLakeResource
+) -> None:
+    # A second group holds the same bytes, each image as train.
+    manifest = read_gold_group_manifest(paths=lake.paths, group="coco")
+    assert manifest is not None
+    source_dir = lake.paths.gold_group_build_dir(
+        group="coco", build_id=manifest.build_id
+    )
+    target_dir = lake.paths.gold_group_build_dir(
+        group="pp4av", build_id=manifest.build_id
+    )
+    target_dir.mkdir(parents=True)
+    images = pq.read_table(
+        str(gold_group_table_file(build_dir=source_dir, table="images"))
+    )
+    images = images.set_column(
+        images.schema.get_field_index("role"),
+        "role",
+        pa.array(["train"] * images.num_rows),
+    )
+    pq.write_table(
+        images, str(gold_group_table_file(build_dir=target_dir, table="images"))
+    )
+    boxes = pq.read_table(
+        str(gold_group_table_file(build_dir=source_dir, table="boxes"))
+    )
+    boxes = boxes.set_column(
+        boxes.schema.get_field_index("box_id"),
+        "box_id",
+        pa.array([f"copy-{box_id}" for box_id in boxes["box_id"].to_pylist()]),
+    )
+    pq.write_table(
+        boxes, str(gold_group_table_file(build_dir=target_dir, table="boxes"))
+    )
+    write_manifest(
+        path=lake.paths.gold_group_dir("pp4av") / GOLD_MANIFEST,
+        manifest=manifest.model_copy(update={"group": "pp4av"}),
+    )
+
+    val = _rows(client=client, path="/v1/boxes", role="val")
+    assert [row["box_id"] for row in val] == ["d-b"]
+    train = _rows(client=client, path="/v1/boxes", role="train", group="pp4av")
+    assert len(train) == NUM_BOXES
 
 
 def test_paging_returns_every_box_once(client: TestClient) -> None:
     seen: list[str] = []
     after: str | None = None
     while True:
-        params: dict[str, object] = {"release": "draft", "limit": 3}
+        params: dict[str, object] = {"release": "draft", "limit": 5}
         if after is not None:
             params["after"] = after
         body = client.get(url="/v1/boxes", params=params).json()
@@ -155,7 +213,7 @@ def test_paging_returns_every_box_once(client: TestClient) -> None:
         after = body["next_after"]
         if after is None:
             break
-    assert len(seen) == len(set(seen)) == 21
+    assert len(seen) == len(set(seen)) == NUM_BOXES
     assert seen == sorted(seen)
 
 
@@ -165,129 +223,100 @@ def test_boxes_come_as_an_arrow_stream_on_request(client: TestClient) -> None:
     )
     assert response.headers["content-type"] == ARROW_STREAM_MEDIA_TYPE
     table = pa.ipc.open_stream(response.content).read_all()
-    assert table.schema == GOLD_BOX_SCHEMA
+    assert table.schema == GROUP_BOX_SCHEMA
     assert table.num_rows == 4
     assert response.headers[NEXT_AFTER_HEADER] == table.column("box_id")[-1].as_py()
 
 
-def test_embeddings_join_the_silver_vectors_onto_gold_ids(client: TestClient) -> None:
-    images = _rows(client=client, path="/v1/embeddings")
-    assert {row["image_id"] for row in images} == {
-        row["image_id"] for row in _rows(client=client, path="/v1/images")
-    }
-    assert len(images[0]["embedding"]) == EMBEDDING_DIMENSION
-
-    response = client.get(
-        url="/v1/crop_embeddings", params={"release": "draft"}, headers=ARROW
-    )
-    crops = pa.ipc.open_stream(response.content).read_all()
-    assert crops.schema == GOLD_CROP_EMBEDDING_SCHEMA
-    # One vector per gold box. A flagged box has a vector in silver and none here.
-    assert set(crops.column("box_id").to_pylist()) == {
-        row["box_id"] for row in _rows(client=client, path="/v1/boxes")
-    }
+def test_vectors_need_the_media_assets(client: TestClient) -> None:
+    assert _rows(client=client, path="/v1/embeddings") == []
+    assert _rows(client=client, path="/v1/crop_embeddings") == []
 
 
-def test_a_box_with_no_vector_does_not_end_the_paging(
-    client: TestClient, embedding_lake: CvLakeResource
+def test_vectors_join_the_media_vectors_by_sha256(
+    client: TestClient, lake: CvLakeResource
 ) -> None:
-    """A page of vectors can be short, so its cursor comes from the page of ids."""
-    boxes = [row["box_id"] for row in _rows(client=client, path="/v1/boxes")]
-    first = min(boxes)
-    for path in embedding_lake.store.root.glob(
-        "silver/*_embeddings/builds/*/crop_embeddings/*.parquet"
-    ):
-        table = pq.read_table(path)
-        kept = [box_id != first for box_id in table.column("box_id").to_pylist()]
-        pq.write_table(table.filter(pa.array(kept, type=pa.bool_())), path)
-
-    seen: list[str] = []
-    after: str | None = None
-    while True:
-        params: dict[str, object] = {"release": "draft", "limit": 1}
-        if after is not None:
-            params["after"] = after
-        body = client.get(url="/v1/crop_embeddings", params=params).json()
-        seen.extend(row["box_id"] for row in body["rows"])
-        after = body["next_after"]
-        if after is None:
-            break
-    assert seen == sorted(set(boxes) - {first})
-
-
-def test_a_box_that_moved_after_its_vector_gets_none(
-    client: TestClient, embedding_lake: CvLakeResource
-) -> None:
-    """Silver moved on, and the embeddings did not run yet."""
-    path = boxes_file(
-        build_dir=find_silver_files(lake=embedding_lake, name="wider_face"),
-        split="val",
-    )
-    table = pq.read_table(path)
-    (moved,) = table.column("box_id").to_pylist()
-    pq.write_table(
-        table.set_column(
-            table.schema.get_field_index("x"),
-            table.schema.field("x"),
-            pa.array([1.0], type=pa.float64()),
+    single = derive_fixture_key("single")
+    _write_vectors(
+        lake=lake,
+        name="image_embeddings",
+        table=pa.Table.from_pylist(
+            mapping=[
+                {
+                    "sha256": single,
+                    "embedding_model": "mobileclip_s0",
+                    "embedding_version": "1",
+                    "embedding": [0.5, 0.5],
+                }
+            ],
+            schema=MEDIA_IMAGE_EMBEDDING_SCHEMA,
         ),
-        path,
     )
-    build_fixture_gold(
-        lake=embedding_lake,
-        specs=SPECS,
-        code_version="moved",
-        built_at=FIRST_BUILD,
+    # The box s-c is 100 by 100 px at x 100, so its crop is (100, 0, 100, 100). The
+    # crop of another box is one pixel off, so that box gets no vector.
+    _write_vectors(
+        lake=lake,
+        name="crop_embeddings",
+        table=pa.Table.from_pylist(
+            mapping=[
+                {
+                    "sha256": single,
+                    "crop_x": x,
+                    "crop_y": 0,
+                    "crop_width": 100,
+                    "crop_height": 100,
+                    "embedding_model": "mobileclip_s0",
+                    "embedding_version": "1",
+                    "embedding": [1.0, 0.0],
+                }
+                for x in (100, 101)
+            ],
+            schema=MEDIA_CROP_EMBEDDING_SCHEMA,
+        ),
     )
 
-    crops = _rows(client=client, path="/v1/crop_embeddings", dataset="wider_face")
-
-    assert moved not in {row["box_id"] for row in crops}
-    assert len(crops) == 1
-
-
-def test_crop_embeddings_filter_by_class(client: TestClient) -> None:
-    crops = _rows(client=client, path="/v1/crop_embeddings", class_name="face.n.01")
-    assert len(crops) == 7
+    images = _rows(client=client, path="/v1/embeddings")
+    assert images == [{"image_key": single, "embedding": [0.5, 0.5]}]
+    crops = _rows(client=client, path="/v1/crop_embeddings")
+    assert crops == [{"box_id": "s-c", "embedding": [1.0, 0.0]}]
+    assert client.get("/v1/meta").json()["embedding_model"] == "mobileclip_s0"
 
 
-def test_shards_split_the_images_by_a_fixed_rule(client: TestClient) -> None:
-    every_id = {row["image_id"] for row in _rows(client=client, path="/v1/images")}
+def test_shards_split_the_images_by_the_image_key(client: TestClient) -> None:
+    every_key = {row["image_key"] for row in _rows(client=client, path="/v1/images")}
     seen: set[str] = set()
     for shard in range(4):
-        ids = {
-            row["image_id"]
+        keys = {
+            row["image_key"]
             for row in _rows(
                 client=client, path="/v1/images", shard=shard, num_shards=4
             )
         }
         # The rule is part of the API. A change of it moves images between shards.
-        assert all(int(image_id[:8], 16) % 4 == shard for image_id in ids)
-        assert not ids & seen
-        seen |= ids
-    assert seen == every_id
+        assert all(int(key[:8], 16) % 4 == shard for key in keys)
+        assert not keys & seen
+        seen |= keys
+    assert seen == every_key
 
 
-@pytest.mark.parametrize(
-    argnames="path", argvalues=["/v1/boxes", "/v1/crop_embeddings"]
-)
-def test_a_box_comes_in_the_shard_of_its_image(client: TestClient, path: str) -> None:
+def test_a_box_comes_in_the_shard_of_its_image(client: TestClient) -> None:
     box_image = {
-        row["box_id"]: row["image_id"] for row in _rows(client=client, path="/v1/boxes")
+        row["box_id"]: row["image_key"]
+        for row in _rows(client=client, path="/v1/boxes")
     }
     seen: set[str] = set()
     for shard in range(3):
-        image_ids = {
-            row["image_id"]
+        keys = {
+            row["image_key"]
             for row in _rows(
                 client=client, path="/v1/images", shard=shard, num_shards=3
             )
         }
         box_ids = {
             row["box_id"]
-            for row in _rows(client=client, path=path, shard=shard, num_shards=3)
+            for row in _rows(client=client, path="/v1/boxes", shard=shard, num_shards=3)
         }
-        assert all(box_image[box_id] in image_ids for box_id in box_ids)
+        assert all(box_image[box_id] in keys for box_id in box_ids)
         seen |= box_ids
     assert seen == set(box_image)
 
@@ -298,27 +327,22 @@ def test_a_box_comes_in_the_shard_of_its_image(client: TestClient, path: str) ->
 )
 def test_an_incomplete_shard_is_rejected(client: TestClient, params: dict) -> None:
     for path in ("/v1/images", "/v1/images/count"):
-        response = client.get(url=path, params={"release": "draft", **params})
+        response = client.get(path, params={"release": "draft", **params})
         assert response.status_code == 422
 
 
 @pytest.mark.parametrize(
     argnames="params",
-    argvalues=[
-        {},
-        {"dataset": "open_images"},
-        {"role": "val"},
-        {"shard": 1, "num_shards": 2},
-        {"dataset": "no_such_dataset"},
-    ],
+    argvalues=[{}, {"role": "val"}, {"source": "lvis"}, {"shard": 1, "num_shards": 2}],
 )
 def test_the_count_equals_the_rows(client: TestClient, params: dict) -> None:
-    response = client.get(url="/v1/images/count", params={"release": "draft", **params})
-    assert response.status_code == 200, response.text
-    rows = _rows(client=client, path="/v1/images", **params)
-    assert response.json() == {"count": len(rows)}
+    count = client.get(
+        "/v1/images/count", params={"release": "draft", **params}
+    ).json()["count"]
+    assert count == len(_rows(client=client, path="/v1/images", **params))
 
 
 def test_a_count_of_eval_rows_names_a_release(client: TestClient) -> None:
     assert client.get("/v1/images/count").status_code == 400
-    assert client.get("/v1/images/count", params={"role": "train"}).status_code == 200
+    response = client.get("/v1/images/count", params={"role": "train"})
+    assert response.status_code == 200

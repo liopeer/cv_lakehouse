@@ -34,7 +34,6 @@ from lakehouse_cv.contract.manifests import (
     BuildManifest,
     ClassesManifest,
     EmbeddingsManifest,
-    GoldManifest,
     SilverManifest,
     build_dir,
     builds_dir,
@@ -106,15 +105,6 @@ def read_classes_build(paths: CvLakePaths, build_id: str) -> ClassesManifest:
     )
     if manifest is None:
         raise _build_missing_error(description="config/classes", build_id=build_id)
-    return manifest
-
-
-def read_gold_build(paths: CvLakePaths, build_id: str) -> GoldManifest:
-    manifest = read_whole_build(
-        layer_dir=paths.gold_dir(), build_id=build_id, model=GoldManifest
-    )
-    if manifest is None:
-        raise _build_missing_error(description="gold", build_id=build_id)
     return manifest
 
 
