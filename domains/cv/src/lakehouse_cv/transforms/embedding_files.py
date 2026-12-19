@@ -9,7 +9,7 @@ pins the pixels, and a crop embedding row holds its crop. So the cache of one mo
 holds a vector for each key, and a build of any silver reads it.
 
 A run embeds each row that the cache lacks into parts of the cache, and then writes
-the target from the cache. `vector_cache` holds both steps.
+the target from the cache. `vector_cache` holds the parts and writes the target.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from lakehouse_core.lake_store import LakeStore
 from lakehouse_cv.contract.box_identity import IMAGE_ID_SQL
 from lakehouse_cv.contract.silver_tables import (
     CROP_EMBEDDING_SCHEMA,
-    EMBEDDING_COLUMN,
     EMBEDDING_MODEL_METADATA_KEY,
     EMBEDDING_SCHEMA,
     EMBEDDING_VERSION_METADATA_KEY,
@@ -76,10 +75,6 @@ class VectorTable:
     embed: Callable[
         [Embedder, pa.RecordBatch, Callable[[str], str]], NDArray[np.float32]
     ]
-
-    @property
-    def row_columns(self) -> list[str]:
-        return [name for name in self.schema.names if name != EMBEDDING_COLUMN]
 
 
 def _embed_images(
