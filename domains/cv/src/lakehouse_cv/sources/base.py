@@ -10,7 +10,7 @@ import posixpath
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import IO, Protocol, cast, runtime_checkable
 
 from labelformat.model.object_detection import ObjectDetectionInput
 from PIL import Image as PILImage
@@ -235,7 +235,7 @@ def read_image_size(path: UPath) -> tuple[int, int]:
         path.fs.open(
             path.path, mode="rb", block_size=IMAGE_HEADER_BLOCK_BYTES
         ) as handle,
-        PILImage.open(handle) as image,
+        PILImage.open(cast(IO[bytes], handle)) as image,
     ):
         return image.width, image.height
 
