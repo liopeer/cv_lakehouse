@@ -108,6 +108,15 @@ def read_gold_build(paths: CvLakePaths, build_id: str) -> GoldManifest:
     return manifest
 
 
+def read_media_build[T: BuildManifest](
+    *, layer_dir: UPath, build_id: str, model: type[T]
+) -> T:
+    manifest = read_whole_build(layer_dir=layer_dir, build_id=build_id, model=model)
+    if manifest is None:
+        raise _build_missing_error(description=str(layer_dir), build_id=build_id)
+    return manifest
+
+
 def _build_missing_error(*, description: str, build_id: str) -> FileNotFoundError:
     return FileNotFoundError(
         f"The lake holds no whole build {build_id} of {description}. A later run "
