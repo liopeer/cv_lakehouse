@@ -13,9 +13,11 @@ from upath import UPath
 
 from lakehouse_core.bronze_asset import build_bronze_asset
 from lakehouse_cv.defs import config, config_settings
+from lakehouse_cv.defs import curated as curated_defs
 from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs.media import build_image_files_asset
 from lakehouse_cv.defs.resources import CvLakeResource
+from lakehouse_cv.defs.studio_events import build_studio_events_asset
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.layer_builds import (
     embeddings_build_dir,
@@ -169,5 +171,7 @@ def materialize_gold_inputs(*, lake: CvLakeResource, scratch_dir: Path) -> None:
                 *(build_image_files_asset(source) for source in IMAGE_SOURCES),
                 config.config_coverage_rules,
                 config_settings.config_trust,
+                *(build_studio_events_asset(group) for group in curated_defs.GROUPS),
+                curated_defs.silver_curated,
             ],
         )

@@ -4,7 +4,8 @@
 #
 """The event files of the edits and reviews that curators make in LightlyStudio.
 
-LightlyStudio holds one dataset per gold group. It is outside the lakehouse. The
+LightlyStudio holds one dataset per gold group, `gold.<group>`. It is outside the
+lakehouse. The export names the events of every shard of a group by that name. The
 upstream of each asset is an observation of the export, which Dagster never
 materializes. The graph stays acyclic, although the curators edit gold. See ADR 0028.
 """
@@ -32,6 +33,11 @@ from lakehouse_cv.sources.studio_events import (
 )
 
 NO_EVENT_DATA_VERSION = "none"
+
+
+def name_studio_dataset(group: str) -> str:
+    """Name the LightlyStudio dataset of a gold group, as the sync of `studio/` does."""
+    return f"gold.{group}"
 
 
 def build_studio_events_key(group: str) -> dg.AssetKey:
@@ -92,7 +98,9 @@ def build_studio_export_asset(group: str) -> dg.AssetsDefinition:
             return dg.ObserveResult(data_version=dg.DataVersion(NO_EVENT_DATA_VERSION))
         with open_export_client(lake.request_timeout_seconds) as client:
             listing = read_event_listing(
-                client=client, export_url=lake.studio_export_url, dataset=group
+                client=client,
+                export_url=lake.studio_export_url,
+                dataset=name_studio_dataset(group),
             )
         latest = listing.event_files[-1] if listing.event_files else None
         return dg.ObserveResult(
@@ -138,7 +146,7 @@ def build_studio_events_asset(group: str) -> dg.AssetsDefinition:
                         "event_files": fetch_new_event_files(
                             client=client,
                             export_url=lake.studio_export_url,
-                            dataset=group,
+                            dataset=name_studio_dataset(group),
                             events_dir=lake.paths.studio_events_dir(group),
                             stored_files=manifest.event_files,
                             log=context.log,

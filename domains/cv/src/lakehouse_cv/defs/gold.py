@@ -21,12 +21,17 @@ from lakehouse_cv.contract.gold_tables import (
     GOLD_GROUP_TABLES,
     gold_group_table_file,
 )
-from lakehouse_cv.contract.manifests import GoldGroupManifest
+from lakehouse_cv.contract.manifests import GoldGroupManifest, build_dir
 from lakehouse_cv.contract.pixel_groups import PixelGroup
-from lakehouse_cv.contract.silver_tables import boxes_file
+from lakehouse_cv.contract.silver_tables import (
+    CURATED_DATASET,
+    boxes_file,
+    curated_table_file,
+)
 from lakehouse_cv.defs.class_embeddings import CONFIG_CLASS_EMBEDDINGS_KEY
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY, CONFIG_COVERAGE_RULES_KEY
 from lakehouse_cv.defs.config_settings import TRUST_KEY
+from lakehouse_cv.defs.curated import CURATED_KEY
 from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.media import build_image_files_key
 from lakehouse_cv.defs.media_embeddings import CROP_EMBEDDINGS_KEY
@@ -80,6 +85,7 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
         key=GOLD_GROUP_KEYS[group],
         deps=[
             *(dg.AssetKey(["silver", spec.name]) for spec in specs),
+            CURATED_KEY,
             TRUST_KEY,
             CONFIG_CLASSES_KEY,
             CONFIG_COVERAGE_RULES_KEY,
@@ -92,8 +98,9 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
         kinds={"gold", "parquet"},
         code_version=code_version,
         description=(
-            f"The merge of the sets {', '.join(spec.name for spec in specs)} on the "
-            "images of the group, keyed by the sha256 of each image. See ADR 0026."
+            f"The merge of the sets {', '.join(spec.name for spec in specs)} and of "
+            "the curated set on the images of the group, keyed by the sha256 of each "
+            "image. See ADR 0026 and ADR 0028."
         ),
         metadata=build_table_schema_metadata(GOLD_GROUP_TABLES),
     )
@@ -138,6 +145,9 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
             ),
             crop_embeddings_build_id=read_optional_upstream_build_id(
                 context=context, key=CROP_EMBEDDINGS_KEY
+            ),
+            curated_build_id=read_optional_upstream_build_id(
+                context=context, key=CURATED_KEY
             ),
         )
         try:
@@ -209,7 +219,8 @@ def build_gold_group_checks(group: PixelGroup) -> list[dg.AssetChecksDefinition]
         name="members_are_silver_boxes",
         description=(
             "Every member is a box of its silver build, and every box has the "
-            "geometry of its winner in silver."
+            "geometry of its winner in silver. A member `curated` with the id of a "
+            "box of another set is a confirmation of that box."
         ),
         blocking=True,
     )
@@ -219,6 +230,19 @@ def build_gold_group_checks(group: PixelGroup) -> list[dg.AssetChecksDefinition]
             return dg.AssetCheckResult(passed=False, metadata={"problem": "no gold"})
         silver_boxes = []
         for item in manifest.inputs:
+            if item.dataset == CURATED_DATASET:
+                silver_boxes.append(
+                    str(
+                        curated_table_file(
+                            build_dir=build_dir(
+                                layer_dir=lake.paths.silver_dir(CURATED_DATASET),
+                                build_id=item.silver_build_id,
+                            ),
+                            name="boxes",
+                        )
+                    )
+                )
+                continue
             silver = read_silver_build(
                 paths=lake.paths, name=item.dataset, build_id=item.silver_build_id
             )
@@ -291,15 +315,20 @@ select image_key, 'a claim without an image row' from read_parquet($coverage)
 where image_key not in (select image_key from read_parquet($images))
 """
 
-_MEMBER_PROBLEMS = """
+_MEMBER_PROBLEMS = f"""
 with members as (
     select g.box_id as merged_id, unnest(g.members, recursive := true)
     from read_parquet($boxes) g
 ),
-silver as (select dataset, box_id, x, y, w, h from read_parquet($silver_boxes))
+silver as (
+    select dataset, box_id, x, y, w, h
+    from read_parquet($silver_boxes, union_by_name := true)
+)
 select m.merged_id, 'member ' || m.dataset || '/' || m.box_id || ' is no silver box'
 from members m
-left join silver s on s.dataset = m.dataset and s.box_id = m.box_id
+left join silver s
+    on s.box_id = m.box_id
+    and (s.dataset = m.dataset or m.dataset = '{CURATED_DATASET}')
 where s.box_id is null
 union all
 select g.box_id, 'the geometry differs from the silver winner'
