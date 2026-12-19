@@ -106,17 +106,27 @@ dataset `gold.<group>`. A read-only dataset splits the same way, such as
 
 ## The export
 
-The sync image also serves the edits of the curators, for the lakehouse asset
-`bronze/<dataset>_corrections`. See
-[ADR 0014](../docs/adr/0014-curator-edits-are-bronze-events.md).
+The sync image also serves the edits and the reviews of the curators, for the
+lakehouse asset `studio/<group>_events`. See
+[ADR 0028](../docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
 | Endpoint | Answer |
 | --- | --- |
 | `GET /v1/datasets/{dataset}/events` | the chain of this database, and every event file with its size and SHA-256 |
 | `GET /v1/datasets/{dataset}/events/{id}/events.parquet` | one event file |
 
-- An event file holds the boxes of the log entries after the last file: each box as
-  LightlyStudio holds it now, or a tombstone. A box edited twice is one row.
+- Only a gold dataset, `gold.<group>`, has events. A read-only dataset and a dataset
+  from before the groups answer 404.
+- An event file holds the log entries after the last file, in event schema 2: each box
+  as LightlyStudio holds it now, or a tombstone, and each reviewed image. A box edited
+  twice is one row. The listing names the schema version of each file.
+- A box event holds the label, its synset when the label is one, the image key, and in
+  `supersedes` the member box ids of its gold box. A drawn box supersedes nothing.
+- A curator reviews an image with the tag `lakehouse/reviewed`. A trigger logs each
+  link and unlink. A review event holds the classes of the dataset, the gold box ids on
+  the image in `box_ids`, and the LightlyStudio ids of the drawn boxes in
+  `drawn_box_ids`. A box of the sync that a curator edited gives its LightlyStudio id
+  in `box_ids`. An unlinked image takes the review back with `is_deleted`.
 - A listing first publishes the new log entries, and stores a file when there are any.
   A stored file never changes.
 - Each file names the one before it, and the range of the log that it covers. The
