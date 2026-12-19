@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from lakehouse_core.manifest_files import write_manifest
 from lakehouse_cv.contract.export_specs import ExportSpec
 from lakehouse_cv.contract.manifests import (
     BUILD_MANIFEST,
+    EXPORT_MANIFEST,
     CuratedManifest,
     EventMarker,
     GoldGroupManifest,
@@ -143,6 +145,40 @@ def test_a_box_comes_in_the_shard_of_its_image(
             "/v1/exports/person_head/images/count", params=params
         ).json()["count"]
     assert counted == total
+
+
+def test_a_new_build_replaces_the_view_of_the_older_build(
+    store: LakeStore, tmp_path: Path
+) -> None:
+    first = _build(store=store, spec=STUDIO_PERSON_HEAD)
+    client = _client(store=store, tmp_path=tmp_path)
+    assert client.get("/v1/exports/person_head/images/count").status_code == 200
+    second = _build(store=store, spec=STUDIO_PERSON_HEAD.model_copy(update={"seed": 8}))
+    assert second.manifest.build_id != first.manifest.build_id
+    images = _rows(client, "/v1/exports/person_head/images")
+    assert len(images) == sum(split.images for split in second.manifest.splits.values())
+    assert [path.name for path in (tmp_path / "cache" / "exports").iterdir()] == [
+        f"person_head-{second.manifest.build_id}"
+    ]
+
+
+def test_an_export_manifest_without_a_held_event_is_served(
+    store: LakeStore, tmp_path: Path
+) -> None:
+    build = _build(store=store, spec=STUDIO_PERSON_HEAD)
+    paths = CvLakePaths(store.root)
+    for manifest_path in (
+        paths.exports_dir("person_head") / EXPORT_MANIFEST,
+        paths.export_build_dir(spec="person_head", build_id=build.manifest.build_id)
+        / BUILD_MANIFEST,
+    ):
+        document = json.loads(manifest_path.read_text())
+        del document["last_event"]
+        manifest_path.write_text(json.dumps(document))
+    exports = _client(store=store, tmp_path=tmp_path).get("/v1/exports").json()
+    assert [(export["build_id"], export["last_event"]) for export in exports] == [
+        (build.manifest.build_id, None)
+    ]
 
 
 def test_the_classes_map_each_label_to_its_root_synset(

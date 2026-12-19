@@ -54,7 +54,7 @@ edit of an export box is an edit of the gold boxes and of the silver boxes in it
 12. The classes of an export map each target name to its root synset.
 13. The export manifest holds `last_event`: the earliest last event of `<spec>_EXPORT`
     among the builds of `silver/curated` that its gold builds merged. A gold build
-    without such an event gives none.
+    without such an event gives none. Events of two chains give none.
 
 ### The events
 
