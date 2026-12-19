@@ -622,12 +622,10 @@ dataset. A curator's edit stays until gold holds it.
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
-2. Materialize `studio/<group>_events`. It fetches an event file of the edits. No gold
-   reads the edits until gold merges `silver/curated`.
-3. Materialize `silver/<dataset>`, `silver/<dataset>_embeddings`, and then
-   `gold/current`.
-4. The next sync writes gold. The edited boxes stay as the curator left them.
-5. When a round of corrections is done, materialize `gold/eval_release`.
+2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
+3. The next sync writes gold. The edited boxes stay as the curator left them.
+
+Until gold merges `silver/curated`, no edit reaches gold or a release.
 
 ## Bronze
 
