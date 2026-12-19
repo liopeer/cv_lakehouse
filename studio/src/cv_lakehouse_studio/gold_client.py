@@ -10,7 +10,7 @@ consumer does, so the two images release independently.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Protocol
 
 import httpx
@@ -22,11 +22,6 @@ NEXT_AFTER_HEADER = "X-Next-After"
 EMBEDDING_TABLES = frozenset({"embeddings", "crop_embeddings"})
 
 
-class GoldSplit(BaseModel):
-    split: str
-    role: str
-
-
 class EventMarker(BaseModel):
     """The last log entry of a LightlyStudio database that gold holds."""
 
@@ -34,20 +29,22 @@ class EventMarker(BaseModel):
     log_sequence: int
 
 
-class GoldDataset(BaseModel):
-    dataset: str
-    embedding_model: str | None
-    splits: list[GoldSplit]
+class GoldGroup(BaseModel):
+    """One gold group, the merge of the sets on the same pixels."""
+
+    group: str
+    build_id: str
+    # The last edit of a curator in a dataset of the group that gold holds. None until
+    # gold reads the edits of the group datasets.
     last_event: EventMarker | None = None
 
 
 class GoldSlice(BaseModel):
-    """The rows of one dataset, or of one split of it, or of one shard of that split."""
+    """The rows of one gold group, or of one shard of it."""
 
     model_config = ConfigDict(frozen=True)
 
-    dataset: str
-    split: str | None = None
+    group: str
     shard: int | None = None
     num_shards: int | None = None
 
@@ -58,10 +55,10 @@ class GoldSlice(BaseModel):
 
 
 class GoldMeta(BaseModel):
-    """The part of the gold manifest that the sync reads."""
+    """The part of `/v1/meta` that the sync reads."""
 
-    build_id: str
-    datasets: list[GoldDataset]
+    groups: list[GoldGroup]
+    embedding_model: str | None = None
 
 
 class GoldClient(Protocol):
@@ -69,12 +66,16 @@ class GoldClient(Protocol):
 
     def read_meta(self) -> GoldMeta: ...
 
-    def read_class_names(self) -> list[str]: ...
+    def read_studio_class_names(self) -> list[str]: ...
 
     def count_images(self, gold_slice: GoldSlice) -> int: ...
 
     def iter_pages(
-        self, *, table: str, gold_slice: GoldSlice
+        self,
+        *,
+        table: str,
+        gold_slice: GoldSlice,
+        collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]: ...
 
 
@@ -97,8 +98,8 @@ class HttpGoldClient(GoldClient):
     def read_meta(self) -> GoldMeta:
         return GoldMeta.model_validate(self._get_json("/v1/meta"))
 
-    def read_class_names(self) -> list[str]:
-        return [entry["class_name"] for entry in self._get_json("/v1/classes")]
+    def read_studio_class_names(self) -> list[str]:
+        return [entry["class_name"] for entry in self._get_json("/v1/studio_classes")]
 
     def count_images(self, gold_slice: GoldSlice) -> int:
         response = self._client.get(
@@ -108,10 +109,17 @@ class HttpGoldClient(GoldClient):
         response.raise_for_status()
         return response.json()["count"]
 
-    def iter_pages(self, *, table: str, gold_slice: GoldSlice) -> Iterator[pa.Table]:
+    def iter_pages(
+        self,
+        *,
+        table: str,
+        gold_slice: GoldSlice,
+        collapse_to: Sequence[str] = (),
+    ) -> Iterator[pa.Table]:
         # The curators work on the gold of now, not on a frozen release.
-        params: dict[str, str | int] = {
+        params: dict[str, str | int | list[str]] = {
             **gold_slice.to_params(),
+            **({"collapse_to": list(collapse_to)} if collapse_to else {}),
             "release": "draft",
             "limit": self._embedding_rows_per_page
             if table in EMBEDDING_TABLES

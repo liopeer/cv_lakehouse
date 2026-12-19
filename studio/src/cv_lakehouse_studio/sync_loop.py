@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Sync every gold dataset into LightlyStudio, then sleep, then again.
+"""Sync every gold group into LightlyStudio, then sleep, then again.
 
 `sync_service` starts this loop beside the export. The LightlyStudio server owns the
 schema: it runs the migrations when it starts. This loop only writes while the database
@@ -26,7 +26,7 @@ from cv_lakehouse_studio.studio_settings import StudioSettings
 from cv_lakehouse_studio.sync import (
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     SyncReport,
-    sync_dataset,
+    sync_group,
 )
 from cv_lakehouse_studio.sync_state import create_sync_schema
 
@@ -57,32 +57,36 @@ def reject_schema_mismatch(database_url: str) -> None:
         )
 
 
-def sync_every_dataset(
+def sync_every_group(
     *,
     client: GoldClient,
     image_base: str,
     max_images: int = DEFAULT_MAX_IMAGES_PER_DATASET,
     statement_timeout_seconds: float = DEFAULT_STATEMENT_TIMEOUT_SECONDS,
 ) -> list[SyncReport]:
-    """Overwrite every Studio dataset with gold.
+    """Overwrite every Studio dataset of every gold group.
 
-    The caller connects `db_manager` first.
+    The caller connects `db_manager` first. The Studio datasets of the silver datasets
+    from before the groups stay as they are.
     """
     session = db_manager.persistent_session()
     create_sync_schema(session)
     meta = client.read_meta()
-    class_names = client.read_class_names()
+    class_names = client.read_studio_class_names()
+    if not class_names:
+        logger.warning("No studio class is set, so the sync writes no box.")
     reports: list[SyncReport] = []
-    for dataset in meta.datasets:
+    for group in meta.groups:
         studio_datasets = read_or_plan_studio_datasets(
-            session=session, client=client, dataset=dataset, max_images=max_images
+            session=session, client=client, group=group, max_images=max_images
         )
         for studio_dataset in studio_datasets:
-            report = sync_dataset(
+            report = sync_group(
                 client=client,
-                dataset=dataset,
+                group=group,
                 studio_dataset=studio_dataset,
                 class_names=class_names,
+                embedding_model=meta.embedding_model,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
             )
@@ -106,7 +110,7 @@ def run_sync_loop(settings: StudioSettings) -> None:
             if not connected:
                 db_manager.connect(db_url=settings.database_url)
                 connected = True
-            sync_every_dataset(
+            sync_every_group(
                 client=client,
                 image_base=settings.image_base,
                 max_images=settings.max_images_per_dataset,

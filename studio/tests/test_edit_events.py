@@ -18,15 +18,23 @@ from cv_lakehouse_studio.edit_events import (
     publish_event_file_if_new,
 )
 from cv_lakehouse_studio.export_api import create_export_app
-from cv_lakehouse_studio.sync_loop import sync_every_dataset
+from cv_lakehouse_studio.sync_loop import sync_every_group
 from tests import curator
-from tests.fakes import BOX_1, BOX_2, DATASET, IMAGE_B, FakeGoldClient
+from tests.fakes import (
+    BOX_1,
+    BOX_2,
+    DATASET,
+    GOLD_IMAGE_A,
+    GOLD_IMAGE_B,
+    IMAGE_B,
+    FakeGoldClient,
+)
 
 
 @pytest.fixture
 def synced(database_url: str) -> FakeGoldClient:
     client = FakeGoldClient()
-    sync_every_dataset(client=client, image_base="/lake")
+    sync_every_group(client=client, image_base="/lake")
     return client
 
 
@@ -53,7 +61,7 @@ def _event(box_id: str, **fields) -> dict:
     return {
         "dataset": DATASET,
         "split": "train",
-        "file_name": "a.jpg",
+        "file_name": GOLD_IMAGE_A,
         "box_id": box_id,
         "is_deleted": False,
         "label_name": "face",
@@ -102,8 +110,8 @@ def test_a_drawn_box_is_an_event_under_its_own_id(database_url: str) -> None:
     assert _publish(database_url) == [
         _event(
             drawn,
-            split="validation",
-            file_name="b.jpg",
+            split="val",
+            file_name=GOLD_IMAGE_B,
             x=1.0,
             y=2.0,
             w=3.0,
@@ -137,9 +145,9 @@ def test_an_event_file_is_published_once_per_edit(database_url: str) -> None:
 
 def test_the_sync_publishes_no_event(database_url: str) -> None:
     client = FakeGoldClient()
-    sync_every_dataset(client=client, image_base="/lake")
+    sync_every_group(client=client, image_base="/lake")
     del client.boxes[1]
-    sync_every_dataset(client=client, image_base="/lake")
+    sync_every_group(client=client, image_base="/lake")
 
     assert _publish(database_url) is None
 
@@ -177,9 +185,9 @@ def test_the_export_answers_503_before_the_first_sync(database_url: str) -> None
     assert client.get(f"/v1/datasets/{DATASET}/events").status_code == 503
 
 
-def test_the_edits_of_a_split_dataset_come_under_the_gold_dataset(
+def test_the_edits_of_a_sharded_group_come_under_the_group_dataset(
     database_url: str,
 ) -> None:
-    sync_every_dataset(client=FakeGoldClient(), image_base="/lake", max_images=1)
+    sync_every_group(client=FakeGoldClient(), image_base="/lake", max_images=1)
     curator.relabel_box(box_id=BOX_1, label_name="other")
     assert _publish(database_url) == [_event(BOX_1, label_name="other")]

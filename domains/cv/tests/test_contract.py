@@ -14,6 +14,7 @@ from lakehouse_cv.contract.media_tables import MEDIA_TABLES
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
     COVERAGE_SCHEMA,
+    CURATED_TABLES,
     IMAGE_SCHEMA,
     SILVER_TABLES,
 )
@@ -42,7 +43,7 @@ def test_a_bronze_manifest_of_release_0_2_still_reads() -> None:
 
 
 def test_every_layer_names_its_tables_once() -> None:
-    for tables in (SILVER_TABLES, GOLD_GROUP_TABLES, MEDIA_TABLES):
+    for tables in (SILVER_TABLES, CURATED_TABLES, GOLD_GROUP_TABLES, MEDIA_TABLES):
         names = [table.name for table in tables]
         assert len(set(names)) == len(names)
 
@@ -61,3 +62,8 @@ def test_every_media_table_is_keyed_by_the_sha256_of_its_bytes() -> None:
     for table in MEDIA_TABLES:
         assert table.layer == "media"
         assert any(column.startswith("sha256") for column in table.schema.names)
+
+
+def test_every_curated_table_is_keyed_by_the_image_key() -> None:
+    for table in CURATED_TABLES:
+        assert "image_key" in table.schema.names

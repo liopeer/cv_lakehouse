@@ -179,8 +179,9 @@ def test_a_failed_release_leaves_no_release(
         with pytest.raises(OSError, match="went away"):
             _release(paths=paths, build_id=build_id)
 
+    release_dir = paths.export_release_dir(spec="person_head", release=1)
+    assert not (release_dir / RELEASE_MANIFEST).exists()
     assert list_export_release_numbers(paths=paths, spec_name="person_head") == []
     assert _release(paths=paths, build_id=build_id) == 1
-    release_dir = paths.export_release_dir(spec="person_head", release=1)
     assert (release_dir / RELEASE_MANIFEST).exists()
     assert not release_dir.with_name(".r0001.staging").exists()
