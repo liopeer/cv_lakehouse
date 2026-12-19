@@ -161,7 +161,7 @@ def stage_boxes(*, session: Session, namespace: str, page: pa.Table) -> None:
             "members": render_member_arrays(page.column("members")),
             # An export box holds the gold boxes of its cluster. A gold box holds none.
             "gold_box_ids": render_member_arrays(
-                page.column("members"), field="gold_box_id"
+                members=page.column("members"), field="gold_box_id"
             )
             if _has_member_field(page=page, field="gold_box_id")
             else pa.nulls(page.num_rows, type=pa.string()),
