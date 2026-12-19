@@ -633,6 +633,11 @@ Only bronze holds pixels. Silver holds annotations, so it costs almost no disk.
 writes gold into it through the gold API on every run. Its start page lists every
 dataset. A curator's edit stays until gold holds it.
 
+Each gold group is one dataset, `gold.<group>`, with the labels of `config/studio`. No
+corrections asset reads the edits of these datasets yet, so every edit there stays in
+LightlyStudio. The loop below holds for the datasets of the silver sets from before the
+groups, which the sync no longer writes.
+
 The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.

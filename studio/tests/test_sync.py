@@ -15,17 +15,21 @@ from sqlmodel import Session
 
 from cv_lakehouse_studio import sync
 from cv_lakehouse_studio.gold_client import EventMarker
-from cv_lakehouse_studio.sync_loop import sync_every_dataset
+from cv_lakehouse_studio.sync_loop import sync_every_group
 from cv_lakehouse_studio.sync_state import create_sync_schema
 from tests import curator
 from tests.fakes import (
     BOX_1,
     BOX_2,
     DATASET,
+    GOLD_BOX_1,
+    GOLD_BOX_2,
+    GROUP,
     IMAGE_A,
     IMAGE_B,
     FakeGoldClient,
-    derive_id,
+    derive_key,
+    derive_sample_id,
     make_box,
     make_image,
     select_shard,
@@ -37,7 +41,7 @@ pytestmark = pytest.mark.usefixtures("database_url")
 
 
 def _sync(client: FakeGoldClient, image_base: str = IMAGE_BASE):
-    return sync_every_dataset(client=client, image_base=image_base)
+    return sync_every_group(client=client, image_base=image_base)
 
 
 def _fetch(query: str) -> list[tuple]:
@@ -102,7 +106,7 @@ def test_the_first_sync_loads_gold() -> None:
     assert report.num_embeddings == 4
 
 
-def test_an_image_carries_its_role_and_its_split_as_tags() -> None:
+def test_an_image_carries_its_role_as_a_tag() -> None:
     _sync(FakeGoldClient())
     tags = _fetch(
         """
@@ -112,12 +116,37 @@ def test_an_image_carries_its_role_and_its_split_as_tags() -> None:
         order by 1, 2
         """
     )
-    assert tags == [
-        ("a.jpg", "role/train"),
-        ("a.jpg", "split/train"),
-        ("b.jpg", "role/val"),
-        ("b.jpg", "split/validation"),
-    ]
+    assert tags == [("a.jpg", "role/train"), ("b.jpg", "role/val")]
+
+
+def test_a_new_role_replaces_the_role_tag_and_the_loaded_split() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    client.image_roles = ("train", "test")
+
+    _sync(client)
+
+    tags = _fetch(
+        """
+        select image.file_name, tag.name from sampletaglinktable link
+        join tag using (tag_id)
+        join image using (sample_id)
+        order by 1, 2
+        """
+    )
+    assert tags == [("a.jpg", "role/train"), ("b.jpg", "role/test")]
+    assert _fetch(
+        f"select split from lakehouse_sync.loaded_image where image_id = '{IMAGE_B}'"
+    ) == [("test",)]
+
+
+def test_the_crop_vectors_come_for_the_studio_classes_only() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+
+    assert ("crop_embeddings", tuple(client.class_names)) in (
+        client.requested_collapse_to
+    )
 
 
 def test_a_second_sync_of_the_same_gold_changes_nothing() -> None:
@@ -144,7 +173,7 @@ def test_a_box_that_gold_changed_follows_gold() -> None:
     client = FakeGoldClient()
     _sync(client)
     client.boxes[0] = make_box(
-        box_id=BOX_1, class_name="other", x=50.0, y=20.0, w=30.0, h=40.0
+        box_id=GOLD_BOX_1, class_name="other", x=50.0, y=20.0, w=30.0, h=40.0
     )
 
     (report,) = _sync(client)
@@ -161,7 +190,7 @@ def test_a_box_that_a_curator_moved_stays_until_gold_holds_the_move() -> None:
     _sync(client)
     curator.move_box(box_id=BOX_1, x=77, y=21, width=30, height=40)
     client.boxes[0] = make_box(
-        box_id=BOX_1, class_name="other", x=50.0, y=20.0, w=30.0, h=40.0
+        box_id=GOLD_BOX_1, class_name="other", x=50.0, y=20.0, w=30.0, h=40.0
     )
 
     (report,) = _sync(client)
@@ -173,7 +202,7 @@ def test_a_box_that_a_curator_moved_stays_until_gold_holds_the_move() -> None:
 
     # The lake folds the move into gold. Gold then follows the curator.
     client.boxes[0] = make_box(
-        box_id=BOX_1, class_name="face", x=77.0, y=21.0, w=30.0, h=40.0
+        box_id=GOLD_BOX_1, class_name="face", x=77.0, y=21.0, w=30.0, h=40.0
     )
     _let_gold_hold_every_edit(client)
     (report,) = _sync(client)
@@ -188,7 +217,7 @@ def test_a_box_that_a_curator_relabelled_stays_until_gold_holds_the_edit() -> No
     _sync(client)
     curator.relabel_box(box_id=BOX_1, label_name="other")
     client.boxes[0] = make_box(
-        box_id=BOX_1, class_name="face", x=50.0, y=20.0, w=30.0, h=40.0
+        box_id=GOLD_BOX_1, class_name="face", x=50.0, y=20.0, w=30.0, h=40.0
     )
 
     (report,) = _sync(client)
@@ -211,12 +240,12 @@ def test_gold_of_another_database_holds_no_edit_of_this_one() -> None:
 def test_a_sync_over_its_statement_timeout_fails_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def stage_boxes_slowly(*, session: Session, page: pa.Table) -> None:
+    def stage_boxes_slowly(*, session: Session, group: str, page: pa.Table) -> None:
         session.execute(text("select pg_sleep(0.1)"))
 
     monkeypatch.setattr(sync, "stage_boxes", stage_boxes_slowly)
     with pytest.raises(OperationalError, match="statement timeout"):
-        sync_every_dataset(
+        sync_every_group(
             client=FakeGoldClient(),
             image_base=IMAGE_BASE,
             statement_timeout_seconds=0.01,
@@ -276,9 +305,10 @@ def test_a_box_that_a_curator_drew_stays_until_gold_holds_it() -> None:
 def test_a_new_gold_box_is_added() -> None:
     client = FakeGoldClient()
     _sync(client)
-    new_box = derive_id("a.jpg#2")
+    gold_box = derive_key("a.jpg#2")
+    new_box = derive_sample_id(gold_box)
     client.boxes.append(
-        make_box(box_id=new_box, class_name="face", x=5.0, y=5.0, w=5.0, h=5.0)
+        make_box(box_id=gold_box, class_name="face", x=5.0, y=5.0, w=5.0, h=5.0)
     )
 
     (report,) = _sync(client)
@@ -348,15 +378,15 @@ def test_the_guard_skips_a_sync_write_to_a_box_edited_after_gold() -> None:
 
 
 def _make_sharded_client() -> FakeGoldClient:
-    """Train holds seven images, so a cap of two gives four shards."""
+    """The group holds eight images, so a cap of two gives four shards."""
     more_images = [
-        make_image(file_name=f"{n}.jpg", split="train", image_path=f"t/{n}.jpg")
+        make_image(file_name=f"{n}.jpg", role="train", image_path=f"t/{n}.jpg")
         for n in range(6)
     ]
     boxes = [
         make_box(
-            box_id=derive_id(f"{image['file_name']}#0"),
-            image_id=image["image_id"],
+            box_id=derive_key(f"{image['file_name']}#0"),
+            image_key=image["image_key"],
             class_name="face",
             x=1.0,
             y=1.0,
@@ -372,12 +402,14 @@ _DEFAULT_BOXES = FakeGoldClient().boxes
 
 
 def _fetch_images_by_studio_dataset() -> dict[str, set[str]]:
+    """The image key of every image, by the name of its Studio dataset."""
     rows = _fetch(
         """
-        select collection.name, image.sample_id
+        select collection.name, loaded.file_name
         from image
         join sample using (sample_id)
         join collection using (collection_id)
+        join lakehouse_sync.loaded_image loaded on loaded.image_id = image.sample_id
         """
     )
     images: dict[str, set[str]] = {}
@@ -386,27 +418,27 @@ def _fetch_images_by_studio_dataset() -> dict[str, set[str]]:
     return images
 
 
-def test_a_dataset_over_the_cap_syncs_into_one_studio_dataset_per_shard() -> None:
+def test_a_group_over_the_cap_syncs_into_one_studio_dataset_per_shard() -> None:
     client = _make_sharded_client()
-    reports = sync_every_dataset(client=client, image_base=IMAGE_BASE, max_images=2)
+    reports = sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
 
-    names = [f"faces.train.{k}-of-4" for k in range(1, 5)] + ["faces.validation"]
+    names = [f"{DATASET}.{k}-of-4" for k in range(1, 5)]
     assert sorted(report.studio_dataset for report in reports) == names
     images = _fetch_images_by_studio_dataset()
-    assert images["faces.validation"] == {IMAGE_B}
+    assert sum(len(keys) for keys in images.values()) == 8
     for shard in range(4):
         assert all(
-            select_shard(image_id=image_id, num_shards=4) == shard
-            for image_id in images.get(f"faces.train.{shard + 1}-of-4", set())
+            select_shard(image_key=image_key, num_shards=4) == shard
+            for image_key in images.get(f"{DATASET}.{shard + 1}-of-4", set())
         )
     assert len(_fetch_boxes()) == 8
 
 
 def test_a_shard_keeps_the_boxes_of_another_shard() -> None:
     client = _make_sharded_client()
-    sync_every_dataset(client=client, image_base=IMAGE_BASE, max_images=2)
+    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
 
-    reports = sync_every_dataset(client=client, image_base=IMAGE_BASE, max_images=2)
+    reports = sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
 
     assert all(report.num_removed_boxes == 0 for report in reports)
     assert len(_fetch_boxes()) == 8
@@ -414,18 +446,18 @@ def test_a_shard_keeps_the_boxes_of_another_shard() -> None:
 
 def test_a_stored_plan_stays_when_gold_grows() -> None:
     client = _make_sharded_client()
-    sync_every_dataset(client=client, image_base=IMAGE_BASE, max_images=2)
+    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
     client.more_images.extend(
-        make_image(file_name=f"new{n}.jpg", split="train", image_path=f"t/new{n}.jpg")
+        make_image(file_name=f"new{n}.jpg", role="train", image_path=f"t/new{n}.jpg")
         for n in range(4)
     )
 
-    sync_every_dataset(client=client, image_base=IMAGE_BASE, max_images=2)
+    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
 
     names = _fetch("select name from collection where parent_collection_id is null")
     assert sorted(name for (name,) in names) == [
-        f"faces.train.{k}-of-4" for k in range(1, 5)
-    ] + ["faces.validation"]
+        f"{DATASET}.{k}-of-4" for k in range(1, 5)
+    ]
     images = _fetch_images_by_studio_dataset()
     assert sum(len(ids) for ids in images.values()) == 12
 
@@ -453,6 +485,39 @@ def test_the_schema_drops_the_record_of_the_last_write() -> None:
         "edit_log",
         "event_chain",
         "event_file",
+        "loaded_group_box",
         "loaded_image",
         "studio_dataset",
+        "studio_group_dataset",
     ]
+
+
+def test_a_box_of_a_class_outside_the_studio_classes_is_left_out() -> None:
+    client = FakeGoldClient(class_names=["face"])
+
+    (report,) = _sync(client)
+
+    assert report.num_new_boxes == 1
+    assert set(_fetch_boxes()) == {BOX_1}
+    assert _fetch("select annotation_label_name from annotation_label") == [("face",)]
+
+
+def test_without_studio_classes_the_sync_writes_images_and_no_box() -> None:
+    client = FakeGoldClient(class_names=[])
+
+    (report,) = _sync(client)
+
+    assert (report.num_images, report.num_new_boxes) == (2, 0)
+    assert "boxes" not in client.requested_tables
+
+
+def test_every_box_sample_leads_back_to_its_gold_box() -> None:
+    _sync(FakeGoldClient())
+
+    rows = _fetch(
+        "select sample_id, gold_group, box_id from lakehouse_sync.loaded_group_box"
+    )
+
+    assert sorted((str(sample), group, box) for sample, group, box in rows) == sorted(
+        [(BOX_1, GROUP, GOLD_BOX_1), (BOX_2, GROUP, GOLD_BOX_2)]
+    )
