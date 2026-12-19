@@ -10,6 +10,8 @@ belongs in a test split only.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from labelformat.model.object_detection import ObjectDetectionInput
 from upath import UPath
 
@@ -20,7 +22,13 @@ from lakehouse_core.published_files import (
 )
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.split_roles import SplitRole
-from lakehouse_cv.sources.base import BronzeSource
+from lakehouse_cv.sources.base import (
+    BronzeSource,
+    ImageSizeReader,
+    ImageSizeSource,
+    RawImage,
+    read_labelformat_raw_images,
+)
 from lakehouse_cv.sources.yolo_txt import YoloTxtObjectDetectionInput
 
 # The Hugging Face repository is the official distribution, so bronze holds all of
@@ -110,7 +118,7 @@ SPEC = DatasetSpec(
 )
 
 
-class PP4AVSource(BronzeSource):
+class PP4AVSource(BronzeSource, ImageSizeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
     image_archives = ("data/images.zip",)
@@ -122,12 +130,31 @@ class PP4AVSource(BronzeSource):
     def open_labelformat_reader(
         self, bronze_dir: UPath, split: str
     ) -> ObjectDetectionInput:
+        return self._open_yolo_reader(bronze_dir=bronze_dir, split=split)
+
+    def read_raw_images_with_sizes(
+        self, *, bronze_dir: UPath, split: str, image_sizes: ImageSizeReader
+    ) -> Iterable[RawImage]:
+        return read_labelformat_raw_images(
+            self._open_yolo_reader(
+                bronze_dir=bronze_dir, split=split, image_sizes=image_sizes
+            )
+        )
+
+    def _open_yolo_reader(
+        self,
+        *,
+        bronze_dir: UPath,
+        split: str,
+        image_sizes: ImageSizeReader | None = None,
+    ) -> YoloTxtObjectDetectionInput:
         _check_split(split)
         return YoloTxtObjectDetectionInput(
             image_root=self.image_root(bronze_dir=bronze_dir, split=split),
             label_root=bronze_dir / LABEL_DIR,
             class_names=CLASS_NAMES,
             subdirs=SPLIT_SUBDIRS[split],
+            image_sizes=image_sizes,
         )
 
 

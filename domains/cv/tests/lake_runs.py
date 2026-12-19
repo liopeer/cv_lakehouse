@@ -64,10 +64,21 @@ def run_assets(
 def materialize_inputs(
     lake: CvLakeResource, sources: Mapping[str, Path | UPath]
 ) -> None:
-    """Link every bronze and WordNet, and build the classes, as silver reads both."""
+    """Link every bronze and WordNet, build the classes and hash the image files.
+
+    Silver reads all three.
+    """
     materialize_bronze_links(lake=lake, sources=sources)
+    materialize_image_files(lake)
     materialize_wordnet(lake=lake, wordnet_dir=sources["wordnet"])
     materialize_config_classes(lake=lake, csv_dir=sources["class_decisions"])
+
+
+def materialize_image_files(lake: CvLakeResource) -> None:
+    materialize_assets(
+        lake=lake,
+        assets=[build_image_files_asset(source) for source in IMAGE_SOURCES],
+    )
 
 
 def materialize_config_classes(*, lake: CvLakeResource, csv_dir: Path | UPath) -> None:

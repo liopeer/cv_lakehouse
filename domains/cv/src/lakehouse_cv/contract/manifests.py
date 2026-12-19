@@ -151,6 +151,9 @@ class SilverManifest(BuildManifest):
     last_event: EventMarker | None = None
     # The build of config/classes that this silver read. None before silver read it.
     classes_build_id: str | None = None
+    # The build of media/image_files that gave the image sizes. None for a source
+    # that publishes the sizes.
+    image_files_build_id: str | None = None
 
 
 class CuratedManifest(BuildManifest):

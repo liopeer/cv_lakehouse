@@ -23,7 +23,11 @@ from labelformat.model.object_detection import (
 )
 from upath import UPath
 
-from lakehouse_cv.sources.base import iter_image_paths, read_image_size
+from lakehouse_cv.sources.base import (
+    FileImageSizeReader,
+    ImageSizeReader,
+    iter_image_paths,
+)
 
 
 class YoloTxtObjectDetectionInput(ObjectDetectionInput):
@@ -36,8 +40,12 @@ class YoloTxtObjectDetectionInput(ObjectDetectionInput):
         class_names: Sequence[str],
         require_label_file: bool = True,
         subdirs: Sequence[str] | None = None,
+        image_sizes: ImageSizeReader | None = None,
     ) -> None:
         self.image_root = image_root
+        self._image_sizes = (
+            FileImageSizeReader() if image_sizes is None else image_sizes
+        )
         self.label_root = label_root
         self._categories = [
             Category(id=index, name=name) for index, name in enumerate(class_names)
@@ -60,8 +68,13 @@ class YoloTxtObjectDetectionInput(ObjectDetectionInput):
         return iter(self._categories)
 
     def get_images(self) -> Iterable[Image]:
-        for index, path in enumerate(self._paths):
-            width, height = read_image_size(path)
+        sizes = self._image_sizes.read_sizes(self._paths)
+        present = [
+            (path, size)
+            for path, size in zip(self._paths, sizes, strict=True)
+            if size is not None
+        ]
+        for index, (path, (width, height)) in enumerate(present):
             yield Image(
                 id=index,
                 filename=path.relative_to(self.image_root).as_posix(),

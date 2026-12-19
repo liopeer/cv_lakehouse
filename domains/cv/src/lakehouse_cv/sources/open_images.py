@@ -40,11 +40,13 @@ from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.sources.base import (
     BoxAttributeSource,
     BronzeSource,
+    FileImageSizeReader,
+    ImageSizeReader,
+    ImageSizeSource,
     RawBox,
     RawCoverage,
     RawImage,
     read_image_size,
-    read_image_sizes,
 )
 from lakehouse_cv.sources.open_images_files import IMAGE_TARS, OPEN_IMAGES_FILES
 
@@ -87,7 +89,7 @@ SPEC = DatasetSpec(
 )
 
 
-class OpenImagesSource(BronzeSource, BoxAttributeSource):
+class OpenImagesSource(BronzeSource, BoxAttributeSource, ImageSizeSource):
     spec = SPEC
     published_files = OPEN_IMAGES_FILES
     image_archives = tuple(tar.path for tar in IMAGE_TARS)
@@ -117,6 +119,13 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
         `is_instance_box` says a consumer decides about these. It now can: silver keeps
         the box and the flag, and its consumer applies the rule.
         """
+        return self.read_raw_images_with_sizes(
+            bronze_dir=bronze_dir, split=split, image_sizes=FileImageSizeReader()
+        )
+
+    def read_raw_images_with_sizes(
+        self, *, bronze_dir: UPath, split: str, image_sizes: ImageSizeReader
+    ) -> Iterator[RawImage]:
         image_root = self.image_root(bronze_dir=bronze_dir, split=split)
         verified_labels = read_verified_labels(bronze_dir / HUMAN_LABEL_CSV_NAME[split])
         for image_id, rows, size in _read_rows_with_sizes(
@@ -125,6 +134,7 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
             ),
             image_root=image_root,
             split=split,
+            image_sizes=image_sizes,
         ):
             if size is None:
                 continue
@@ -165,9 +175,10 @@ def _read_rows_with_sizes(
     rows_by_image: Iterable[tuple[str, list[dict[str, str]]]],
     image_root: UPath,
     split: str,
+    image_sizes: ImageSizeReader,
 ) -> Iterator[tuple[str, list[dict[str, str]], tuple[int, int] | None]]:
     for batch in batched(rows_by_image, _IMAGES_PER_SIZE_BATCH):
-        sizes = read_image_sizes(
+        sizes = image_sizes.read_sizes(
             [
                 image_root / build_image_file_name(split=split, image_id=image_id)
                 for image_id, _ in batch
