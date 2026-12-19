@@ -1,0 +1,12 @@
+dataset,class_name,status,reason
+coco,*,exhaustive,COCO labels its 80 categories on every image. Silver marks a crowd region partial on its image.
+coco_wholebody,left.n.03,partial,COCO-WholeBody boxes a hand only where lefthand_valid is set.
+coco_wholebody,person.n.01,exhaustive,COCO-WholeBody keeps the person boxes of COCO.
+coco_wholebody,face.n.01,partial,COCO-WholeBody boxes a face only where face_valid is set. A face under about 10 px has no box.
+coco_wholebody,right.n.05,partial,COCO-WholeBody boxes a hand only where righthand_valid is set.
+hiertext,*,exhaustive,HierText boxes every word on its images.
+lvis,*,partial,LVIS is federated. Silver writes the per-image claims of neg_category_ids and not_exhaustive_category_ids.
+open_images,*,partial,Open Images boxes only the verified labels. Silver writes the verified image labels per image.
+pp4av,*,exhaustive,PP4AV boxes every face and licence plate on its images.
+textocr,*,exhaustive,TextOCR boxes every word on its images.
+wider_face,*,exhaustive,WIDER FACE boxes every face on its images.

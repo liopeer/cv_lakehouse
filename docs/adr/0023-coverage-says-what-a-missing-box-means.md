@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0023: Coverage says what a missing box means
 
-- Status: accepted
+- Status: accepted. The words on the claims that differ in rule 5 are superseded by 0031.
 - Date: 2026-12-19
 
 ## Context

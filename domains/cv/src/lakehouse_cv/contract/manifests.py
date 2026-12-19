@@ -24,6 +24,7 @@ RELEASE_MANIFEST = "_release.json"
 # file of the build, so a build that holds it is whole.
 BUILD_MANIFEST = "_build.json"
 CLASSES_MANIFEST = "_classes.json"
+COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -95,6 +96,13 @@ class ClassesManifest(BuildManifest):
 
     code_version: str
     tables: list[str]
+
+
+class CoverageRulesManifest(BuildManifest):
+    """The coverage rules, expanded on the classes of one build and checked."""
+
+    code_version: str
+    classes_build_id: str
 
 
 class SilverManifest(BuildManifest):

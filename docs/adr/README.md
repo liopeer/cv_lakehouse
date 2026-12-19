@@ -56,3 +56,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0021](0021-the-layers-hold-annotations.md) | The layers hold annotations, and config and media sit beside them |
 | [0022](0022-an-outside-input-is-pinned-where-it-enters.md) | An input from outside the DAG is pinned where it enters |
 | [0023](0023-coverage-says-what-a-missing-box-means.md) | Coverage says what a missing box means |
+| [0031](0031-coverage-rules-and-publisher-claims.md) | Coverage rules name the classes of a set, and silver writes the claims of the publisher as published |

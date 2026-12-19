@@ -11,6 +11,7 @@ import dagster as dg
 from upath import UPath
 
 from lakehouse_core.bronze_asset import build_bronze_asset
+from lakehouse_cv.defs import config
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
 from lakehouse_cv.transforms.layer_builds import (
@@ -70,6 +71,21 @@ def materialize_bronze_links(
             ),
         )
         assert result.success
+
+
+def materialize_wordnet(*, lake: CvLakeResource, wordnet_dir: Path | UPath) -> None:
+    result = run_assets(
+        lake=lake,
+        assets=[config.config_wordnet],
+        run_config=dg.RunConfig(
+            ops={
+                config.config_wordnet.op.name: {
+                    "config": {"source_dir": str(wordnet_dir)}
+                }
+            }
+        ),
+    )
+    assert result.success
 
 
 def materialize_assets(
