@@ -8,6 +8,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lakehouse_cv.contract.merge_vocabulary import FindingCheck
 from lakehouse_cv.contract.split_roles import SplitRole
 
 DRAFT_RELEASE = "draft"
@@ -64,6 +65,19 @@ class BoxFilter(ImageFilter):
     # Classes that each box maps to: the nearest is_a ancestor or the class itself. A
     # box with none of them above it is left out. `class_name` then names these.
     collapse_to: list[str] = Field(default_factory=list)
+
+
+class WorkQueueFilter(BaseModel):
+    """Select one page of the work queue of one gold group."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group: str
+    # Images with a finding of one of these checks.
+    check: list[FindingCheck] = Field(default_factory=list)
+    limit: int = Field(default=DEFAULT_ROW_LIMIT, ge=1, le=MAX_ROW_LIMIT)
+    # The `next_after` of the page before: the priority of its last row.
+    after: int | None = Field(default=None, ge=0)
 
 
 class SilverFilter(ShardSelection):
