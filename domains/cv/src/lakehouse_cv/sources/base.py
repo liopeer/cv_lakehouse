@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -227,6 +228,22 @@ def read_image_size(path: UPath) -> tuple[int, int]:
     """Read the width and the height from the header, without decoding the pixels."""
     with path.open(mode="rb") as handle, PILImage.open(handle) as image:
         return image.width, image.height
+
+
+# An object store answers each header read after one round trip, so reads overlap.
+IMAGE_SIZE_READ_WORKERS = 32
+
+
+def read_image_sizes(paths: Sequence[UPath]) -> list[tuple[int, int] | None]:
+    """Read the size of each image in the order given, or None for a missing file."""
+    with ThreadPoolExecutor(max_workers=IMAGE_SIZE_READ_WORKERS) as pool:
+        return list(pool.map(_read_image_size_if_present, paths))
+
+
+def _read_image_size_if_present(path: UPath) -> tuple[int, int] | None:
+    if not path.exists():
+        return None
+    return read_image_size(path)
 
 
 def iter_image_paths(root: UPath) -> Iterable[UPath]:
