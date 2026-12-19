@@ -558,7 +558,7 @@ order by e.box_id
 _UNMAPPED_SOURCE_CLASS_QUERY = """
 select source_class, count(*) as num_boxes
 from read_parquet($boxes)
-where class_name = $fallback and origin = 'source'
+where class_name = $fallback and origin = 'source' and not is_class_corrected
 group by source_class
 order by num_boxes desc, source_class
 limit $limit

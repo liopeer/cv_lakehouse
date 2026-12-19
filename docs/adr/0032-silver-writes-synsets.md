@@ -29,8 +29,8 @@ label is not in the list of `/v1/classes`.
    `config/classes`. A category without a row falls to `other.n.01`, and the run counts
    it. A check `classes_are_mapped` warns on such a box.
 3. The build id of silver digests the part of the classes that the set reads: its rows
-   of `source_class_map`, every class name and every `is_a` edge. A new target class
-   rebuilds no silver.
+   of `source_class_map`, every class name and every `is_a` edge. A new target that
+   is already a class rebuilds no silver.
 4. `CanonicalClass`, `category_map`, `default_class` and `TARGET_CLASS_NAMES` go away.
 
 ### The labels of the curators
@@ -62,7 +62,8 @@ label is not in the list of `/v1/classes`.
 ## Consequences
 
 - A change of `source_class_map.csv` rebuilds the silver of one set.
-- A change of `target_classes.csv` rebuilds gold, and no silver.
+- A change of `target_classes.csv` rebuilds gold. It rebuilds no silver when each target
+  is already a class. A target that adds a class rebuilds every silver set.
 - Gold grows: every hyponym of a target, such as a woman or a boy, is a box of
   `person.n.01`.
 - The labels in LightlyStudio become synsets. The old labels stay in the database

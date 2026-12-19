@@ -253,7 +253,8 @@ bronze and the decision CSV files in `domains/cv/src/lakehouse_cv/config/`:
 
 A category without a row falls to `other.n.01`. Silver keeps the box, and the check
 `classes_are_mapped` warns. A change of `source_class_map.csv` rebuilds the silver of
-that set only. A change of `target_classes.csv` rebuilds gold only.
+that set only. A change of `target_classes.csv` rebuilds gold only, when each target
+is already a class.
 
 ### Coverage
 
