@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import re
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lakehouse_cv.contract.pixel_groups import PixelGroup
 from lakehouse_cv.contract.split_roles import SplitRole
@@ -41,7 +41,8 @@ class ExportSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     group: PixelGroup
-    images: PositiveInt | Literal["all"]
+    # Strict, so that a YAML `yes` is not one image.
+    images: Annotated[int, Field(strict=True, gt=0)] | Literal["all"]
     select: SourceSelection = SourceSelection.WITH_CLASSES
     # The merged roles of gold that the source takes. None takes every role.
     roles: list[SplitRole] | None = Field(default=None, min_length=1)
