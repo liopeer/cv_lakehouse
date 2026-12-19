@@ -4,6 +4,7 @@
 #
 """Settings and path layout for the CV lake."""
 
+from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 from upath import UPath
 
@@ -36,6 +37,8 @@ class CvSettings(LakeSettings):
     settings_dir: str | None = None
     # The export specs, one YAML file each. Unset means `<settings_dir>/export_specs`.
     export_specs_dir: str | None = None
+    # The image files that the media assets read and hash at the same time.
+    media_read_workers: int = Field(default=32, ge=1, le=256)
 
 
 class CvLakePaths(LakePaths):
