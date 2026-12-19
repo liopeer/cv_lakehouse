@@ -14,6 +14,7 @@ import dataclasses
 import hashlib
 import io
 import re
+import struct
 
 import numpy as np
 from numpy.typing import NDArray
@@ -29,13 +30,20 @@ PHASH_SIZE = 32
 PHASH_LOW_FREQUENCIES = 8
 # A JPEG decodes at a smaller scale, but at least at this size, for the pHash.
 PHASH_DRAFT_SIZE = (128, 128)
-# Pillow raises these for a file that it cannot decode.
+# Pillow raises these for a file that it cannot decode. A corrupt file from the web
+# raises some of the rarer ones, and must not stop a run over millions of files.
 _DECODE_ERRORS = (
     UnidentifiedImageError,
     PILImage.DecompressionBombError,
     OSError,
     ValueError,
     SyntaxError,
+    EOFError,
+    IndexError,
+    KeyError,
+    TypeError,
+    ZeroDivisionError,
+    struct.error,
 )
 
 
