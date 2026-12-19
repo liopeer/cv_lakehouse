@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""The reference assets: WordNet as published, and the class tables built on it.
+"""The config assets: WordNet as published, and the class tables built on it.
 
 The decision CSV files are in the image of the code location, so they are a part of the
 code version. WordNet and the bronze of LVIS and Open Images are inputs, and their
@@ -18,14 +18,14 @@ from lakehouse_core.fingerprints import sha256_fingerprint
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_core.parquet_files import open_parquet_writer
 from lakehouse_core.table_spec import Layer
-from lakehouse_cv.contract.manifests import (
-    REFERENCE_MANIFEST,
-    ReferenceManifest,
-    build_dir,
+from lakehouse_cv.contract.config_tables import (
+    CLASS_TABLES,
+    class_table_file,
 )
-from lakehouse_cv.contract.reference_tables import (
-    REFERENCE_TABLES,
-    reference_table_file,
+from lakehouse_cv.contract.manifests import (
+    CLASSES_MANIFEST,
+    ClassesManifest,
+    build_dir,
 )
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.lvis import read_lvis_synsets
@@ -36,11 +36,11 @@ from lakehouse_cv.sources.wordnet import (
     wordnet_dict_dir,
 )
 from lakehouse_cv.transforms.class_tables import (
-    REFERENCE_CSV_DIR,
+    CONFIG_CSV_DIR,
     ClassDecisions,
     SourceCategories,
-    build_reference_tables,
-    find_reference_problems,
+    build_class_tables,
+    find_class_problems,
     read_decision_csv_texts,
 )
 from lakehouse_cv.transforms.layer_builds import (
@@ -49,56 +49,56 @@ from lakehouse_cv.transforms.layer_builds import (
     reuse_whole_build,
 )
 
-REFERENCE_LOGIC_VERSION = "2"
+CLASSES_LOGIC_VERSION = "2"
 
-REFERENCE_CLASSES_KEY = dg.AssetKey(["reference", "classes"])
-WORDNET_KEY = dg.AssetKey(["reference", "wordnet"])
+CONFIG_CLASSES_KEY = dg.AssetKey(["config", "classes"])
+WORDNET_KEY = dg.AssetKey(["config", "wordnet"])
 # The bronze whose category lists name classes.
 CATEGORY_BRONZE_NAMES = ("lvis", "open_images")
 
-reference_wordnet = build_bronze_asset(source=WordNetSource(), layer=Layer.REFERENCE)
+config_wordnet = build_bronze_asset(source=WordNetSource(), layer=Layer.CONFIG)
 
 
-def derive_reference_code_version() -> str:
+def derive_classes_code_version() -> str:
     return sha256_fingerprint(
-        [REFERENCE_LOGIC_VERSION, *read_decision_csv_texts(REFERENCE_CSV_DIR)]
+        [CLASSES_LOGIC_VERSION, *read_decision_csv_texts(CONFIG_CSV_DIR)]
     )
 
 
 @dg.asset(
-    key=REFERENCE_CLASSES_KEY,
+    key=CONFIG_CLASSES_KEY,
     deps=[
         WORDNET_KEY,
         *(dg.AssetKey(["bronze", name]) for name in CATEGORY_BRONZE_NAMES),
     ],
-    group_name="reference",
-    kinds={"reference", "parquet"},
-    code_version=derive_reference_code_version(),
+    group_name="config",
+    kinds={"config", "parquet"},
+    code_version=derive_classes_code_version(),
     description=(
         "The classes as WordNet synsets, their is_a, part_of and grouped_in edges, "
         "and the class of each source category."
     ),
-    metadata=build_table_schema_metadata(REFERENCE_TABLES),
+    metadata=build_table_schema_metadata(CLASS_TABLES),
 )
-def reference_classes(
+def config_classes(
     context: dg.AssetExecutionContext, lake: CvLakeResource
 ) -> dg.MaterializeResult:
     manifest_paths = {
-        "wordnet": lake.paths.reference_dir("wordnet") / BRONZE_MANIFEST,
+        "wordnet": lake.paths.config_dir("wordnet") / BRONZE_MANIFEST,
         **{
             name: lake.paths.bronze_dir(name) / BRONZE_MANIFEST
             for name in CATEGORY_BRONZE_NAMES
         },
     }
-    code_version = derive_reference_code_version()
+    code_version = derive_classes_code_version()
     # Bronze pins every file it names, so the manifests name the inputs.
     build_id = derive_build_id(
         [code_version, *(path.read_text() for path in manifest_paths.values())]
     )
-    layer_dir = lake.paths.reference_dir("classes")
-    manifest_path = layer_dir / REFERENCE_MANIFEST
+    layer_dir = lake.paths.config_dir("classes")
+    manifest_path = layer_dir / CLASSES_MANIFEST
     if reuse_whole_build(
-        manifest_path=manifest_path, build_id=build_id, model=ReferenceManifest
+        manifest_path=manifest_path, build_id=build_id, model=ClassesManifest
     ):
         context.log.info(f"Build {build_id} is whole, so this run writes nothing.")
         return dg.MaterializeResult(
@@ -110,8 +110,8 @@ def reference_classes(
         for name, path in manifest_paths.items()
     }
     wordnet = read_noun_synsets(wordnet_dict_dir(copy_dirs["wordnet"]))
-    decisions = ClassDecisions.read_csv_files(REFERENCE_CSV_DIR)
-    tables = build_reference_tables(
+    decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
+    tables = build_class_tables(
         wordnet=wordnet,
         decisions=decisions,
         categories=SourceCategories(
@@ -119,24 +119,22 @@ def reference_classes(
             open_images_groups=read_open_images_groups(copy_dirs["open_images"]),
         ),
     )
-    problems = find_reference_problems(
-        tables=tables, decisions=decisions, wordnet=wordnet
-    )
+    problems = find_class_problems(tables=tables, decisions=decisions, wordnet=wordnet)
     if problems:
         raise dg.Failure(
-            description=f"The reference tables hold {len(problems)} problems.",
+            description=f"The class tables hold {len(problems)} problems.",
             metadata={"problems": problems[:50]},
         )
     staged_dir = build_dir(layer_dir=layer_dir, build_id=build_id)
     for name, table in tables.items():
         with open_parquet_writer(
-            path=reference_table_file(build_dir=staged_dir, table=name),
+            path=class_table_file(build_dir=staged_dir, table=name),
             schema=table.schema,
         ) as writer:
             writer.write_table(table)
     publish_build(
         manifest_path=manifest_path,
-        manifest=ReferenceManifest(
+        manifest=ClassesManifest(
             build_id=build_id, code_version=code_version, tables=list(tables)
         ),
     )
@@ -150,4 +148,4 @@ def reference_classes(
     )
 
 
-defs = dg.Definitions(assets=[reference_wordnet, reference_classes])
+defs = dg.Definitions(assets=[config_wordnet, config_classes])

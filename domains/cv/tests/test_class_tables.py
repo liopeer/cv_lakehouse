@@ -13,9 +13,9 @@ import pytest
 from upath import UPath
 
 from lakehouse_core.parquet_files import read_parquet_table
-from lakehouse_cv.contract.manifests import ReferenceManifest, build_dir
-from lakehouse_cv.contract.reference_tables import reference_table_file
-from lakehouse_cv.defs import reference
+from lakehouse_cv.contract.config_tables import class_table_file
+from lakehouse_cv.contract.manifests import ClassesManifest, build_dir
+from lakehouse_cv.defs import config
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.lvis import read_lvis_synsets
 from lakehouse_cv.sources.open_images import read_open_images_groups
@@ -26,12 +26,12 @@ from lakehouse_cv.sources.wordnet import (
     wordnet_dict_dir,
 )
 from lakehouse_cv.transforms.class_tables import (
-    REFERENCE_CSV_DIR,
+    CONFIG_CSV_DIR,
     ClassDecisions,
     SourceCategories,
-    build_reference_tables,
+    build_class_tables,
     find_class_cycle,
-    find_reference_problems,
+    find_class_problems,
 )
 from lakehouse_cv.transforms.layer_builds import read_build_manifest
 from tests.fixtures import make_lvis, make_open_images, make_wordnet
@@ -105,7 +105,7 @@ CATEGORIES = SourceCategories(
 
 
 def _build(decisions: ClassDecisions) -> dict:
-    return build_reference_tables(
+    return build_class_tables(
         wordnet=WORDNET, decisions=decisions, categories=CATEGORIES
     )
 
@@ -153,7 +153,7 @@ def test_a_custom_class_and_a_target_carry_their_flags() -> None:
 def test_good_decisions_hold_no_problem() -> None:
     decisions = _decisions()
     assert (
-        find_reference_problems(
+        find_class_problems(
             tables=_build(decisions), decisions=decisions, wordnet=WORDNET
         )
         == []
@@ -242,7 +242,7 @@ def test_a_bad_decision_is_a_problem(
     rows: dict[str, list[dict[str, str]]], problem: str
 ) -> None:
     decisions = _decisions(**rows)
-    problems = find_reference_problems(
+    problems = find_class_problems(
         tables=_build(decisions), decisions=decisions, wordnet=WORDNET
     )
     assert any(found.startswith(problem) for found in problems), problems
@@ -252,14 +252,14 @@ def test_a_cycle_needs_one_relation() -> None:
     decisions = _decisions(
         part_of_edges=[{"child": "person.n.01", "parent": "man.n.01"}]
     )
-    problems = find_reference_problems(
+    problems = find_class_problems(
         tables=_build(decisions), decisions=decisions, wordnet=WORDNET
     )
     assert not any("cycle" in problem for problem in problems), problems
 
 
 def test_the_decisions_map_every_category_of_each_source() -> None:
-    decisions = ClassDecisions.read_csv_files(REFERENCE_CSV_DIR)
+    decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
     mapped = {
         (row["dataset"], row["source_class"]) for row in decisions.source_class_map
     }
@@ -271,7 +271,7 @@ def test_the_decisions_map_every_category_of_each_source() -> None:
 
 
 def test_every_decided_class_is_named_like_a_synset() -> None:
-    decisions = ClassDecisions.read_csv_files(REFERENCE_CSV_DIR)
+    decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
     names = [
         *(row["class_name"] for row in decisions.source_class_map),
         *(
@@ -340,15 +340,15 @@ def test_the_assets_write_each_table_and_then_reuse_the_build(
     )
     (csv_dir / "part_of_edges.csv").write_text("child,parent\nface.n.01,head.n.01\n")
     (csv_dir / "target_classes.csv").write_text("class_name\nface.n.01\n")
-    monkeypatch.setattr(target=reference, name="REFERENCE_CSV_DIR", value=csv_dir)
+    monkeypatch.setattr(target=config, name="CONFIG_CSV_DIR", value=csv_dir)
     materialize_bronze_links(lake=lake, sources=bronze_sources)
     wordnet_dir = make_wordnet(tmp_path / "wordnet")
     wordnet = run_assets(
         lake=lake,
-        assets=[reference.reference_wordnet],
+        assets=[config.config_wordnet],
         run_config=dg.RunConfig(
             ops={
-                reference.reference_wordnet.op.name: {
+                config.config_wordnet.op.name: {
                     "config": {"source_dir": str(wordnet_dir)}
                 }
             }
@@ -356,23 +356,23 @@ def test_the_assets_write_each_table_and_then_reuse_the_build(
     )
     assert wordnet.success
 
-    first = run_assets(lake=lake, assets=[reference.reference_classes])
-    second = run_assets(lake=lake, assets=[reference.reference_classes])
+    first = run_assets(lake=lake, assets=[config.config_classes])
+    second = run_assets(lake=lake, assets=[config.config_classes])
 
     [first_event] = first.get_asset_materialization_events()
     [second_event] = second.get_asset_materialization_events()
     assert first_event.materialization.metadata["is_reused"].value is False
     assert second_event.materialization.metadata["is_reused"].value is True
     manifest = read_build_manifest(
-        path=lake.paths.reference_dir("classes") / "_reference.json",
-        model=ReferenceManifest,
+        path=lake.paths.config_dir("classes") / "_classes.json",
+        model=ClassesManifest,
     )
     assert manifest is not None
     written = build_dir(
-        layer_dir=lake.paths.reference_dir("classes"), build_id=manifest.build_id
+        layer_dir=lake.paths.config_dir("classes"), build_id=manifest.build_id
     )
     edges = read_parquet_table(
-        reference_table_file(build_dir=written, table="class_edges")
+        class_table_file(build_dir=written, table="class_edges")
     ).to_pylist()
     assert {
         "child": "face.n.01",
@@ -384,12 +384,12 @@ def test_the_assets_write_each_table_and_then_reuse_the_build(
 def test_a_csv_change_changes_the_code_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    before = reference.derive_reference_code_version()
+    before = config.derive_classes_code_version()
     csv_dir = tmp_path / "decisions"
     csv_dir.mkdir()
-    for path in REFERENCE_CSV_DIR.glob("*.csv"):
+    for path in CONFIG_CSV_DIR.glob("*.csv"):
         (csv_dir / path.name).write_text(path.read_text())
     with (csv_dir / "part_of_edges.csv").open("a") as file:
         file.write("left.n.03,person.n.01\n")
-    monkeypatch.setattr(target=reference, name="REFERENCE_CSV_DIR", value=csv_dir)
-    assert reference.derive_reference_code_version() != before
+    monkeypatch.setattr(target=config, name="CONFIG_CSV_DIR", value=csv_dir)
+    assert config.derive_classes_code_version() != before

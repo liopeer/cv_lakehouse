@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""The Parquet schema of the reference tables: the classes and their maps.
+"""The Parquet schema of the class tables: the classes and their maps.
 
 A class is a WordNet 3.0 synset, such as `person.n.01`, or a custom class in the same
-form. The asset `reference/classes` builds the tables from WordNet, from the category
-lists in bronze, and from the decisions in `lakehouse_cv/reference/`. See ADR 0019 and
+form. The asset `config/classes` builds the tables from WordNet, from the category
+lists in bronze, and from the decisions in `lakehouse_cv/config/`. See ADR 0019 and
 ADR 0020.
 """
 
@@ -79,24 +79,24 @@ SOURCE_CLASS_MAP_SCHEMA = pa.schema(
 )
 
 
-REFERENCE_TABLES: tuple[TableSpec, ...] = (
+CLASS_TABLES: tuple[TableSpec, ...] = (
     TableSpec(
         name="classes",
-        layer=Layer.REFERENCE,
+        layer=Layer.CONFIG,
         schema=CLASS_SCHEMA,
         key=("class_name",),
         description="One row per class, with every WordNet ancestor of a used class.",
     ),
     TableSpec(
         name="class_edges",
-        layer=Layer.REFERENCE,
+        layer=Layer.CONFIG,
         schema=CLASS_EDGE_SCHEMA,
         key=("child", "parent", "relation"),
         description="One row per relation: is_a, part_of or grouped_in.",
     ),
     TableSpec(
         name="source_class_map",
-        layer=Layer.REFERENCE,
+        layer=Layer.CONFIG,
         schema=SOURCE_CLASS_MAP_SCHEMA,
         key=("dataset", "source_class"),
         description="The class of each source category. Others fall to other.n.01.",
@@ -104,5 +104,5 @@ REFERENCE_TABLES: tuple[TableSpec, ...] = (
 )
 
 
-def reference_table_file(*, build_dir: UPath, table: str) -> UPath:
+def class_table_file(*, build_dir: UPath, table: str) -> UPath:
     return build_dir / f"{table}.parquet"
