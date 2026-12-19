@@ -13,6 +13,7 @@ import pytest
 from lakehouse_cv.contract.deployment_settings import TrustSettings
 from lakehouse_cv.contract.export_specs import ExportSpec
 from lakehouse_cv.defs import config_settings
+from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.transforms.settings_builds import read_settings_build
 from tests.lake_runs import run_assets
@@ -60,8 +61,9 @@ def _materialize_requests(
     }
     for request in result.run_requests or []:
         assert request.asset_selection is not None
+        # A test lake holds no silver, so the gold groups of a trust run stay out.
         assert dg.materialize(
-            assets=[assets[key] for key in request.asset_selection],
+            assets=[assets[key] for key in request.asset_selection if key in assets],
             resources={"lake": lake},
             partition_key=request.partition_key,
             instance=instance,
@@ -114,6 +116,15 @@ def test_the_sensor_adds_specs_and_runs_each_change_once(
     assert sorted(
         (request.run_key or "").split(":")[0] for request in first.run_requests or []
     ) == ["export_specs/person_head", "studio", "trust"]
+    [trust] = [
+        request
+        for request in first.run_requests or []
+        if (request.run_key or "").startswith("trust:")
+    ]
+    assert trust.asset_selection == [
+        config_settings.TRUST_KEY,
+        *GOLD_GROUP_KEYS.values(),
+    ]
     _materialize_requests(instance=dagster_instance, lake=settings_lake, result=first)
 
     # Nothing changed, so nothing runs.

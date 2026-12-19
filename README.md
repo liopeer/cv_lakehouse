@@ -112,7 +112,7 @@ A run writes a new build under `builds/`, checks every box, and only then replac
 `_silver.json`, which names the build. A run that fails leaves the last good build in
 place. Silver keeps the current build and the one before it.
 
-The id of a build digests the code version and the inputs: bronze and the event files
+The id of a build digests the code version and the inputs: bronze and the classes
 for silver, the silver build for the embeddings, and the silver builds for gold. A run
 on the same inputs writes nothing. Each asset reports its build id to Dagster as its
 data version, and the asset downstream reads that build by its id. See
@@ -144,36 +144,13 @@ for a query and for training.
 
 ### Corrections in silver
 
-The plan replaces this fold. A later record makes the edits their own annotation set,
-`silver/curated`, which feeds the merge in gold.
+Silver folds no edit of a curator. The edits and the reviews become their own
+annotation set, `silver/curated`, which feeds the merge in gold. See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
 
-Silver folds every [event file](#corrections) of its dataset over the normalised source.
-Bronze stays as published. Silver keeps the latest event of each box, in the order of
-the files and then of the log, and compares it with the source box:
-
-| The latest event | Silver |
-| --- | --- |
-| holds another label | takes the class. The box keeps its exact float coordinates |
-| holds another box, in whole pixels | takes the whole pixels of LightlyStudio, clipped to the image |
-| is a tombstone | drops the box, and counts it under `dropped_reasons` as `studio_deleted` |
-| names a box that the source does not hold | adds it, under the id that LightlyStudio gave it |
-| equals the source box, rounded to whole pixels | changes nothing |
-
-- Three columns say what happened to a box: `origin` is `source` or `studio`, and
-  `is_class_corrected` and `is_geometry_corrected` mark a change.
-- A corrected box keeps its `attr_*` grades and its `source_class`. A drawn box has
-  neither.
-- A label is a synset of `config/classes`, or a label from before the synsets: `face`,
-  `license_plate`, `head`, `person`, `text` and `other`. Any other label becomes
-  `other.n.01`, and `source_class` carries the label.
-- A label that names the class of the box, or an `is_a` ancestor of it, changes
-  nothing. Gold shows a `man.n.01` box as `person.n.01`.
-- The check `corrections_are_applied` lists such labels, and the events that found no
-  image. It warns and never blocks.
-- `_silver.json` names the last log entry that silver folded, and `_gold.json` copies it.
-  The sync leaves a box that a curator edited after that entry.
-
-A new event file marks silver stale. Rebuild silver and gold by hand.
+- The columns `origin`, `is_class_corrected` and `is_geometry_corrected` stay until gold
+  merges `silver/curated`. They hold `source`, false and false.
+- `last_event` in `_silver.json` stays null.
 
 ### Flagged boxes
 
@@ -304,8 +281,8 @@ A `part_of` edge names a part box that lies inside a parent box. The edges:
 | `wheel.n.01` | `bicycle.n.01` |
 
 An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
-`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
-asset reads the edges yet. A later change checks the parts in gold.
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. The
+gold groups check the parts, see [The gold groups](#the-gold-groups).
 
 The asset `config/classes` fails when an edge names a name that is not a class. It
 also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
@@ -352,7 +329,8 @@ claim on a category without a synset drops, and the run metadata counts it. The 
 on a box of a class that the publisher claims absent.
 
 A reader resolves a claim in this order: the claim of the image, then the rule of the
-set, else unknown. Gold and the exports do not read the claims yet.
+set, else unknown. The gold groups join the claims of their sets per image. See
+[The gold groups](#the-gold-groups).
 
 ### Settings
 
@@ -454,6 +432,53 @@ ops:
   gold__current:
     config:
       datasets: [pp4av]
+```
+
+### The gold groups
+
+The assets `gold/<group>` merge the sets of each pixel group by trust. They replace
+`gold/current` once the gold API, the eval releases and the sync read them. See
+[ADR 0026](docs/adr/0026-gold-is-the-trust-merge.md).
+
+| Group | Sets |
+| --- | --- |
+| coco | coco, lvis, coco_wholebody |
+| open_images | open_images, textocr |
+| hiertext | hiertext |
+| wider_face | wider_face |
+| pp4av | pp4av |
+
+- The key of an image is `image_key`, the sha256 of its file in `media/image_files`.
+- An image of one set passes through. An image of two or more sets goes through the
+  merge: the boxes of the sets match by IoU, and the most trusted member gives the
+  geometry. No box moves, and no box drops because another set lacks it.
+- A box keeps its synset. The exports collapse the synsets to their targets.
+- `members` lists the silver boxes of a merged box, and `contested` marks a box that a
+  more trusted set does not confirm.
+
+| File | Rows |
+| --- | --- |
+| `images.parquet` | one per image: its role, its silver copies in `source_roles`, its file and licence |
+| `boxes.parquet` | one per merged box, with its members and its resolution |
+| `coverage.parquet` | one per image and class that a set claims exhaustive, absent or partial |
+| `findings.parquet` | one per finding to check, such as a contested box |
+
+```bash
+build=$(jq -r .build_id "$CV_LAKEHOUSE_ROOT/gold/coco/_gold.json")
+duckdb -c "select resolution, count(*)
+           from read_parquet('$CV_LAKEHOUSE_ROOT/gold/coco/builds/$build/boxes.parquet')
+           group by all"
+```
+
+A group needs the silver of its sets, `config/trust`, `config/classes`,
+`config/coverage_rules` and `media/image_files/<source>`. A lake that holds only some
+sets names them in the run config:
+
+```yaml
+ops:
+  gold__coco:
+    config:
+      datasets: [coco]
 ```
 
 ### Eval releases
@@ -624,10 +649,9 @@ The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
 2. Materialize `bronze/<dataset>_corrections`. It fetches an event file of the edits.
-3. Materialize `silver/<dataset>`, `silver/<dataset>_embeddings`, and then
-   `gold/current`.
-4. The next sync writes gold. The edited boxes stay as the curator left them.
-5. When a round of corrections is done, materialize `gold/eval_release`.
+3. The next sync writes gold. The edited boxes stay as the curator left them.
+
+Until gold merges `silver/curated`, no edit reaches gold or a release.
 
 ## Bronze
 
@@ -702,8 +726,8 @@ export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
   `_corrections.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
   fails when the chain breaks, or when the export lists fewer files than bronze holds.
-- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, and
-  silver folds both, so a lost database loses no edit.
+- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, so a
+  lost database loses no edit.
 - The asset has no upstream asset, so the graph stays acyclic.
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
@@ -774,7 +798,7 @@ packages/lakehouse_core/src/lakehouse_core/
 domains/cv/src/lakehouse_cv/
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
   sources/           one module per dataset, the registry, and the corrections export
-  transforms/        normalise, apply corrections, embed, write silver, build gold
+  transforms/        normalise, embed, write silver, build gold
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_
