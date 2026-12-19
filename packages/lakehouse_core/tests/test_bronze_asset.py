@@ -82,6 +82,24 @@ def test_the_asset_is_named_after_the_publication() -> None:
     assert spec.kinds == {"bronze"}
 
 
+def test_the_group_config_holds_a_published_dataset(tmp_path: Path) -> None:
+    asset = build_bronze_asset(source=_RowsSource(), layer=Layer.CONFIG)
+    assert asset.get_asset_spec().key == dg.AssetKey(["config", "rows"])
+    lake = _lake(tmp_path)
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    (copy / "rows.txt").write_bytes(CONTENT)
+    result = dg.materialize(
+        assets=[asset],
+        resources={"lake": lake},
+        run_config=dg.RunConfig(
+            ops={asset.op.name: {"config": {"source_dir": str(copy)}}}
+        ),
+    )
+    assert result.success
+    assert (lake.paths.config_dir("rows") / BRONZE_MANIFEST).is_file()
+
+
 def test_a_layer_without_published_datasets_is_rejected() -> None:
     with pytest.raises(ValueError, match="holds no published dataset"):
         build_bronze_asset(source=_RowsSource(), layer=Layer.SILVER)
