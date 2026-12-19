@@ -103,7 +103,7 @@ def test_a_relabelled_export_box_takes_the_root_synset_of_its_target(
         _box_event(label_name="head", class_name="head.n.01")
     ]
     # The gold dataset publishes no event of the export.
-    assert _publish(database_url, dataset=DATASET) == []
+    assert _publish(database_url=database_url, dataset=DATASET) == []
 
 
 @pytest.mark.usefixtures("synced")
@@ -171,7 +171,7 @@ def test_a_review_of_an_export_image_confirms_every_gold_box_in_its_boxes(
         height=4,
         dataset=EXPORT_DATASET,
     )
-    curator.tag_image(IMAGE_ID, dataset=EXPORT_DATASET)
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
 
     (review,) = [event for event in _publish(database_url) if event["kind"] == "review"]
 
