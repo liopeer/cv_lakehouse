@@ -27,6 +27,7 @@ CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
+CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 EXPORT_MANIFEST = "_export.json"
 
 
@@ -111,6 +112,15 @@ class CoverageRulesManifest(BuildManifest):
 class GoldClass(BaseModel):
     class_name: str
     display_name: str
+
+
+class ClassEmbeddingsManifest(BuildManifest):
+    """The text vectors of the classes of one build."""
+
+    code_version: str
+    classes_build_id: str
+    embedding_model: str
+    embedding_version: str
 
 
 class SilverManifest(BuildManifest):
