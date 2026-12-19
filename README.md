@@ -601,10 +601,9 @@ The loop, each step by hand:
 
 1. A curator relabels, moves, deletes or draws boxes in LightlyStudio.
 2. Materialize `bronze/<dataset>_corrections`. It fetches an event file of the edits.
-3. Materialize `silver/<dataset>`, `silver/<dataset>_embeddings`, and then
-   `gold/current`.
-4. The next sync writes gold. The edited boxes stay as the curator left them.
-5. When a round of corrections is done, materialize `gold/eval_release`.
+3. The next sync writes gold. The edited boxes stay as the curator left them.
+
+Until gold merges `silver/curated`, no edit reaches gold or a release.
 
 ## Bronze
 
@@ -679,8 +678,8 @@ export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002
   `_corrections.json`.
 - Each file names the one before it, and the range of the log that it covers. The run
   fails when the chain breaks, or when the export lists fewer files than bronze holds.
-- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, and
-  silver folds both, so a lost database loses no edit.
+- A new LightlyStudio database starts a new chain. Bronze keeps the old chain, so a
+  lost database loses no edit.
 - The asset has no upstream asset, so the graph stays acyclic.
 - When the variable is unset, the asset fetches nothing and still succeeds.
 
@@ -751,7 +750,7 @@ packages/lakehouse_core/src/lakehouse_core/
 domains/cv/src/lakehouse_cv/
   contract/          what each layer holds: schemas, tables, manifests, classes, ids
   sources/           one module per dataset, the registry, and the corrections export
-  transforms/        normalise, apply corrections, embed, write silver, build gold
+  transforms/        normalise, embed, write silver, build gold
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_
