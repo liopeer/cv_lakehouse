@@ -98,8 +98,9 @@ def test_a_version_2_file_names_its_version_in_the_footer(tmp_path: Path) -> Non
     assert detect_event_schema_version(pq.read_schema(path)) == 2
 
 
-def test_an_unknown_version_fails() -> None:
-    schema = EVENT_SCHEMA_V2.with_metadata({EVENT_SCHEMA_VERSION_KEY: b"3"})
+@pytest.mark.parametrize("version", [b"0", b"3", b"two", b""])
+def test_an_unknown_version_fails(version: bytes) -> None:
+    schema = EVENT_SCHEMA_V2.with_metadata({EVENT_SCHEMA_VERSION_KEY: version})
 
     with pytest.raises(EventSchemaError):
         detect_event_schema_version(schema)
