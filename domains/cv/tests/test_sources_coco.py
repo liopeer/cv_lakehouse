@@ -7,7 +7,8 @@ from pathlib import Path
 from labelformat.model.bounding_box import BoundingBoxFormat
 
 from lakehouse_core.published_files import reject_incomplete_copy
-from lakehouse_cv.sources.base import read_raw_images
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.sources.base import RawCoverage, read_raw_images
 from lakehouse_cv.sources.coco import CocoSource
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 from tests.fixtures import make_coco as _fixture
@@ -71,3 +72,13 @@ def test_normalization_maps_each_category_to_its_synset(tmp_path: Path) -> None:
         "cat.n.01",
         "person.n.01",
     ]
+
+
+def test_a_crowd_region_claims_its_class_partial(tmp_path: Path) -> None:
+    images = list(
+        CocoSource().read_raw_images(bronze_dir=_fixture(tmp_path), split="train")
+    )
+    assert images[0].coverage == (
+        RawCoverage(source_class="person", status=CoverageStatus.PARTIAL),
+    )
+    assert images[1].coverage == ()

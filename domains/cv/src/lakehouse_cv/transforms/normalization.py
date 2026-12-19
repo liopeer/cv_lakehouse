@@ -17,8 +17,16 @@ from labelformat.model.bounding_box import BoundingBox
 
 from lakehouse_cv.contract.box_identity import derive_box_id
 from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
-from lakehouse_cv.contract.silver_tables import SilverBox, SilverImage
-from lakehouse_cv.sources.base import RawImage
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.contract.silver_tables import SilverBox, SilverCoverage, SilverImage
+from lakehouse_cv.sources.base import RawCoverage, RawImage
+
+# Two categories on one synset give one claim: the first status of this order.
+COVERAGE_PRECEDENCE = (
+    CoverageStatus.PARTIAL,
+    CoverageStatus.EXHAUSTIVE,
+    CoverageStatus.ABSENT,
+)
 
 MIN_BOX_SIDE_PIXELS = 1e-6
 
@@ -36,8 +44,11 @@ class RawImageNormalizer:
     the flag alongside it, in the `attr_*` columns, and leaves the judgement to whoever
     reads the layer.
 
-    `dropped_box_reasons` and `unmapped_source_classes` fill while
-    `normalize_to_silver_images` runs. Read them after the write.
+    A claim of the publisher maps onto the synset of its category. A claim on a
+    category that the map omits drops, as `other.n.01` claims nothing.
+
+    `dropped_box_reasons`, `unmapped_source_classes` and `unmapped_coverage_classes`
+    fill while `normalize_to_silver_images` runs. Read them after the write.
     """
 
     def __init__(
@@ -48,19 +59,41 @@ class RawImageNormalizer:
         self._class_by_source = class_by_source
         self.dropped_box_reasons = Counter[str]()
         self.unmapped_source_classes = Counter[str]()
+        self.unmapped_coverage_classes = Counter[str]()
 
     def normalize_to_silver_images(
         self, images: Iterable[RawImage]
     ) -> Iterator[SilverImage]:
         self.dropped_box_reasons.clear()
         self.unmapped_source_classes.clear()
+        self.unmapped_coverage_classes.clear()
         for image in images:
             yield SilverImage(
                 file_name=image.file_name,
                 width=image.width,
                 height=image.height,
                 boxes=tuple(self._iter_silver_boxes(image)),
+                coverage=self._map_coverage(image.coverage),
             )
+
+    def _map_coverage(
+        self, claims: Iterable[RawCoverage]
+    ) -> tuple[SilverCoverage, ...]:
+        status_by_class: dict[str, CoverageStatus] = {}
+        for claim in claims:
+            class_name = self._class_by_source.get(claim.source_class.lower())
+            if class_name is None:
+                self.unmapped_coverage_classes[claim.source_class] += 1
+                continue
+            current = status_by_class.get(class_name)
+            if current is None or COVERAGE_PRECEDENCE.index(
+                claim.status
+            ) < COVERAGE_PRECEDENCE.index(current):
+                status_by_class[class_name] = claim.status
+        return tuple(
+            SilverCoverage(class_name=class_name, status=status.value)
+            for class_name, status in sorted(status_by_class.items())
+        )
 
     def _iter_silver_boxes(self, image: RawImage) -> Iterator[SilverBox]:
         box_index = 0
