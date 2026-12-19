@@ -107,11 +107,15 @@ class FakeGoldClient(GoldClient):
         "bronze/faces/train/a.jpg",
         "bronze/faces/validation/b.jpg",
     )
+    image_roles: tuple[str, str] = ("train", "val")
     # Images beyond `a.jpg` and `b.jpg`, such as for a test of shards.
     more_images: list[dict] = field(default_factory=list)
     last_event: EventMarker | None = None
     # The tables of every page that a sync asked for, in order.
     requested_tables: list[str] = field(default_factory=list)
+    requested_collapse_to: list[tuple[str, tuple[str, ...]]] = field(
+        default_factory=list
+    )
 
     def read_meta(self) -> GoldMeta:
         return GoldMeta(
@@ -135,6 +139,7 @@ class FakeGoldClient(GoldClient):
         collapse_to: Sequence[str] = (),
     ) -> Iterator[pa.Table]:
         self.requested_tables.append(table)
+        self.requested_collapse_to.append((table, tuple(collapse_to)))
         images = self._select_images(gold_slice)
         image_keys = {image["image_key"] for image in images}
         boxes = [box for box in self.boxes if box["image_key"] in image_keys]
@@ -163,7 +168,7 @@ class FakeGoldClient(GoldClient):
                 "width": 100,
                 "height": 80,
                 "image_path": self.image_paths[0],
-                "role": "train",
+                "role": self.image_roles[0],
             },
             {
                 "image_key": GOLD_IMAGE_B,
@@ -171,7 +176,7 @@ class FakeGoldClient(GoldClient):
                 "width": 64,
                 "height": 64,
                 "image_path": self.image_paths[1],
-                "role": "val",
+                "role": self.image_roles[1],
             },
             *self.more_images,
         ]

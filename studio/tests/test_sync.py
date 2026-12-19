@@ -119,6 +119,36 @@ def test_an_image_carries_its_role_as_a_tag() -> None:
     assert tags == [("a.jpg", "role/train"), ("b.jpg", "role/val")]
 
 
+def test_a_new_role_replaces_the_role_tag_and_the_loaded_split() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    client.image_roles = ("train", "test")
+
+    _sync(client)
+
+    tags = _fetch(
+        """
+        select image.file_name, tag.name from sampletaglinktable link
+        join tag using (tag_id)
+        join image using (sample_id)
+        order by 1, 2
+        """
+    )
+    assert tags == [("a.jpg", "role/train"), ("b.jpg", "role/test")]
+    assert _fetch(
+        f"select split from lakehouse_sync.loaded_image where image_id = '{IMAGE_B}'"
+    ) == [("test",)]
+
+
+def test_the_crop_vectors_come_for_the_studio_classes_only() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+
+    assert ("crop_embeddings", tuple(client.class_names)) in (
+        client.requested_collapse_to
+    )
+
+
 def test_a_second_sync_of_the_same_gold_changes_nothing() -> None:
     client = FakeGoldClient()
     _sync(client)

@@ -153,6 +153,7 @@ def sync_group(
             group=group.group,
             embedding_model=embedding_model,
             gold_slice=gold_slice,
+            class_names=class_names,
             statement_timeout_seconds=statement_timeout_seconds,
             gold_log_sequence=gold_log_sequence,
         )
@@ -196,6 +197,7 @@ def _load_vectors(
     group: str,
     embedding_model: str | None,
     gold_slice: GoldSlice,
+    class_names: Sequence[str],
     statement_timeout_seconds: float,
     gold_log_sequence: int,
 ) -> int:
@@ -204,7 +206,9 @@ def _load_vectors(
     The sync runs this only when a sample lacks a vector, as it reads every vector of
     the slice. A vector replaces the one in place.
     """
-    pages = _iter_embedding_pages(client=client, group=group, gold_slice=gold_slice)
+    pages = _iter_embedding_pages(
+        client=client, group=group, gold_slice=gold_slice, class_names=class_names
+    )
     first_page = next(pages, None)
     if first_page is None or embedding_model is None:
         return 0
@@ -237,15 +241,24 @@ def _load_vectors(
 
 
 def _iter_embedding_pages(
-    *, client: GoldClient, group: str, gold_slice: GoldSlice
+    *,
+    client: GoldClient,
+    group: str,
+    gold_slice: GoldSlice,
+    class_names: Sequence[str],
 ) -> Iterator[tuple[list[str], pa.Table]]:
     """Yield the sample ids and the page of every page that holds a vector.
 
     An image and a box are both a LightlyStudio sample, so the two tables go into one
-    staging table.
+    staging table. A crop vector comes only for a box that the sync writes.
     """
-    for table, key in (("embeddings", "image_key"), ("crop_embeddings", "box_id")):
-        for page in client.iter_pages(table=table, gold_slice=gold_slice):
+    tables: list[tuple[str, str, Sequence[str]]] = [("embeddings", "image_key", ())]
+    if class_names:
+        tables.append(("crop_embeddings", "box_id", class_names))
+    for table, key, collapse_to in tables:
+        for page in client.iter_pages(
+            table=table, gold_slice=gold_slice, collapse_to=collapse_to
+        ):
             if page.num_rows:
                 ids = derive_studio_ids(group=group, keys=page.column(key))
                 yield ids.to_pylist(), page
@@ -294,6 +307,17 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        # A gold build can give an image a stricter role. The old role tag goes.
+        "stale_image_tags",
+        """
+        delete from sampletaglinktable link
+        using stage_image image, stage_tag tag
+        where link.sample_id = image.image_id
+          and link.tag_id = tag.tag_id
+          and tag.name <> 'role/' || image.role
+        """,
+    ),
+    (
         # The lake writes its own tags. A tag that a curator changes stays in
         # LightlyStudio, and the lake never reads it.
         "image_tags",
@@ -320,7 +344,9 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         f"""
         insert into {SYNC_SCHEMA}.loaded_image (image_id, dataset, split, file_name)
         select image_id, :dataset, role, image_key from stage_image
-        on conflict (image_id) do nothing
+        on conflict (image_id) do update
+            set split = excluded.split
+            where loaded_image.split <> excluded.split
         """,
     ),
     (
