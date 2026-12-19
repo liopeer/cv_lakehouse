@@ -237,6 +237,25 @@ def test_good_decisions_hold_no_problem() -> None:
             "class_edges: the part_of cycle",
         ),
         (
+            {
+                "custom_classes": [
+                    {
+                        "class_name": "thing_a.n.01",
+                        "display_name": "a",
+                        "description": "a",
+                        "parent": "thing_b.n.01",
+                    },
+                    {
+                        "class_name": "thing_b.n.01",
+                        "display_name": "b",
+                        "description": "b",
+                        "parent": "thing_a.n.01",
+                    },
+                ]
+            },
+            "class_edges: the is_a cycle",
+        ),
+        (
             {"target_classes": [{"class_name": "car.n.01"}]},
             "target_classes: unknown class car.n.01",
         ),

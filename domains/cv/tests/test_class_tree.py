@@ -127,3 +127,29 @@ def test_the_part_of_parents_follow_part_of_only() -> None:
     tree = _tree()
     assert tree.part_of_parents("face.n.01") == {"head.n.01"}
     assert tree.part_of_parents("man.n.01") == frozenset()
+
+
+def test_an_is_a_cycle_ends() -> None:
+    classes = pa.Table.from_pylist(
+        mapping=[
+            {
+                "class_name": name,
+                "display_name": name,
+                "description": name,
+                "origin": "custom",
+                "is_target": name == "b.n.01",
+            }
+            for name in ("a.n.01", "b.n.01")
+        ],
+        schema=CLASS_SCHEMA,
+    )
+    edges = pa.Table.from_pylist(
+        mapping=[
+            {"child": "a.n.01", "parent": "b.n.01", "relation": "is_a"},
+            {"child": "b.n.01", "parent": "a.n.01", "relation": "is_a"},
+        ],
+        schema=CLASS_EDGE_SCHEMA,
+    )
+    tree = ClassTree.from_tables(classes=classes, class_edges=edges)
+    assert tree.is_a_ancestors("a.n.01") == {"b.n.01"}
+    assert tree.map_to_targets() == {"a.n.01": "b.n.01", "b.n.01": "b.n.01"}
