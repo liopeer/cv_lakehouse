@@ -28,13 +28,18 @@ from lakehouse_cv.contract.silver_tables import (
     boxes_file,
     curated_table_file,
 )
+from lakehouse_cv.defs.class_embeddings import CONFIG_CLASS_EMBEDDINGS_KEY
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY, CONFIG_COVERAGE_RULES_KEY
 from lakehouse_cv.defs.config_settings import TRUST_KEY
 from lakehouse_cv.defs.curated import CURATED_KEY
 from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.media import build_image_files_key
+from lakehouse_cv.defs.media_embeddings import CROP_EMBEDDINGS_KEY
 from lakehouse_cv.defs.resources import CvLakeResource
-from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
+from lakehouse_cv.defs.upstream_builds import (
+    read_optional_upstream_build_id,
+    read_upstream_build_id,
+)
 from lakehouse_cv.sources.source_registry import (
     IMAGE_SOURCE_BY_DATASET,
     PIXEL_GROUP_BY_DATASET,
@@ -85,6 +90,9 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
             CONFIG_CLASSES_KEY,
             CONFIG_COVERAGE_RULES_KEY,
             *(build_image_files_key(source) for source in image_sources),
+            # The uplift check reads them when they have a build. See ADR 0030.
+            CONFIG_CLASS_EMBEDDINGS_KEY,
+            CROP_EMBEDDINGS_KEY,
         ],
         group_name="gold",
         kinds={"gold", "parquet"},
@@ -132,6 +140,12 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
                 )
                 for source in sources
             },
+            class_embeddings_build_id=read_optional_upstream_build_id(
+                context=context, key=CONFIG_CLASS_EMBEDDINGS_KEY
+            ),
+            crop_embeddings_build_id=read_optional_upstream_build_id(
+                context=context, key=CROP_EMBEDDINGS_KEY
+            ),
             curated_build_id=read_upstream_build_id(context=context, key=CURATED_KEY),
         )
         try:
@@ -159,6 +173,9 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
                 ),
                 "num_findings_by_check": dg.MetadataValue.json(
                     dict(build.counts.findings)
+                ),
+                "embedding_check": dg.MetadataValue.json(
+                    dict(build.counts.embedding_check)
                 ),
             }
         )

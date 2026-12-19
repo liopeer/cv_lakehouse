@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.15.0](https://github.com/liopeer/cv_lakehouse/compare/v0.14.0...v0.15.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **studio:** sync one studio dataset per gold group ([#122](https://github.com/liopeer/cv_lakehouse/issues/122))
+* **cv:** pin studio events per gold group as an outside input ([#121](https://github.com/liopeer/cv_lakehouse/issues/121))
+* **cv:** serve and release the merged gold groups ([#120](https://github.com/liopeer/cv_lakehouse/issues/120))
+
+### Features
+
+* **cv:** build exports as coco json with lvis fields ([#125](https://github.com/liopeer/cv_lakehouse/issues/125)) ([ffbd8a9](https://github.com/liopeer/cv_lakehouse/commit/ffbd8a9b3ca3a562ae87f2c149c555aeafe8be9f))
+* **cv:** build silver/curated from studio events ([#123](https://github.com/liopeer/cv_lakehouse/issues/123)) ([93f3a43](https://github.com/liopeer/cv_lakehouse/commit/93f3a436b6800a0ef257a0754f3ec09e25a83ec8))
+* **cv:** check uplift with crop and class embeddings ([#129](https://github.com/liopeer/cv_lakehouse/issues/129)) ([b199379](https://github.com/liopeer/cv_lakehouse/commit/b19937951c63aae1a533219b090383d444068b03))
+* **cv:** collapse gold boxes to the export targets ([#110](https://github.com/liopeer/cv_lakehouse/issues/110)) ([7122d7e](https://github.com/liopeer/cv_lakehouse/commit/7122d7e11328d235362645d51016471cbecf073e))
+* **cv:** pin studio events per gold group as an outside input ([#121](https://github.com/liopeer/cv_lakehouse/issues/121)) ([5658293](https://github.com/liopeer/cv_lakehouse/commit/5658293f6463a8190be7b710bd7c05850c2c1c2d))
+* **cv:** publish numbered export releases with a diff ([#126](https://github.com/liopeer/cv_lakehouse/issues/126)) ([32777b7](https://github.com/liopeer/cv_lakehouse/commit/32777b7bb7d91b2ee9796783c000d0d543c4eac0))
+* **cv:** sample disjoint export splits by hash rank ([#111](https://github.com/liopeer/cv_lakehouse/issues/111)) ([be786d9](https://github.com/liopeer/cv_lakehouse/commit/be786d9fbf4896de518308912f59c575fc1a3cb2))
+* **cv:** serve and release the merged gold groups ([#120](https://github.com/liopeer/cv_lakehouse/issues/120)) ([e9d27b7](https://github.com/liopeer/cv_lakehouse/commit/e9d27b74844920638f8b5dbff4254c1691178128))
+* **studio:** sync one studio dataset per gold group ([#122](https://github.com/liopeer/cv_lakehouse/issues/122)) ([e46889a](https://github.com/liopeer/cv_lakehouse/commit/e46889a1d7166179c335bd4dd8989cb8a07f09d1))
+
+
+### Bug Fixes
+
+* **cv:** read only the header block of an image for its size ([#132](https://github.com/liopeer/cv_lakehouse/issues/132)) ([3c40ec3](https://github.com/liopeer/cv_lakehouse/commit/3c40ec39e69a53ffa33c36e80fcb78b9024e8ef6))
+
 ## [0.14.0](https://github.com/liopeer/cv_lakehouse/compare/v0.13.0...v0.14.0) (2026-12-19)
 
 

@@ -30,6 +30,9 @@ SETTINGS_MANIFEST = "_settings.json"
 CURATED_MANIFEST = "_curated.json"
 CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 EXPORT_MANIFEST = "_export.json"
+# A release of an export names the files of its manifest `_release.json`, as an eval
+# release does, and holds this diff against the release before it.
+EXPORT_DIFF = "diff.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -232,6 +235,9 @@ class GoldGroupManifest(BuildManifest):
     coverage_rules_build_id: str
     # The build of media/image_files of each image source of the group.
     image_files_build_ids: dict[str, str]
+    # The builds that the uplift check read. None when the asset had no build.
+    class_embeddings_build_id: str | None = None
+    crop_embeddings_build_id: str | None = None
     # The last curator edit of the group that gold holds. The LightlyStudio sync keeps
     # a box with a later edit.
     last_event: EventMarker | None = None
@@ -330,3 +336,33 @@ class ExportManifest(BuildManifest):
     # The target names, in the order of their category ids from 1.
     targets: list[str]
     splits: dict[SplitRole, ExportSplitCounts]
+
+
+class ExportSplitDiff(BaseModel):
+    images_added: int
+    images_removed: int
+    # A box counts as changed by its box id, its category and its geometry.
+    boxes_added: int
+    boxes_removed: int
+    # The images on both sides whose LVIS lists differ.
+    images_relabelled: int
+
+
+class ExportDiff(BaseModel):
+    """What a release of an export changes against the release before it."""
+
+    release: int
+    previous_release: int | None
+    spec_changed: bool
+    gold_changed: list[str]
+    splits: dict[SplitRole, ExportSplitDiff]
+
+
+class ExportReleaseManifest(BaseModel):
+    """One frozen copy of an export build under a number that never moves."""
+
+    release: int
+    created_at: datetime
+    spec_name: str
+    build: ExportManifest
+    files: list[ReleaseFile]

@@ -20,6 +20,7 @@ from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
 from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.transforms.export_build import ExportInputs, read_export_manifest
+from lakehouse_cv.transforms.export_release import list_export_release_numbers
 from tests.export_lake import SMALL_PERSON_HEAD, write_export_lake
 
 SPEC = "person_head"
@@ -144,3 +145,33 @@ def test_the_export_build_fails_without_a_gold_build(
         if event.event_type == dg.DagsterEventType.STEP_FAILURE
     )
     assert "gold/open_images has no build" in str(failure.step_failure_data.error)
+
+
+def test_the_export_release_publishes_once_per_change(
+    dagster_instance: dg.DagsterInstance, export_lake: CvLakeResource
+) -> None:
+    inputs = write_export_lake(root=export_lake.paths.root)
+    _record_upstream_builds(instance=dagster_instance, lake=export_lake, inputs=inputs)
+    dagster_instance.add_dynamic_partitions(
+        partitions_def_name=config_settings.EXPORT_SPEC_PARTITIONS_NAME,
+        partition_keys=[SPEC],
+    )
+    assert materialize_export(instance=dagster_instance, lake=export_lake).success
+
+    def _release() -> dg.ExecuteInProcessResult:
+        return dg.materialize(
+            assets=[exports.exports_release, exports.export_releases_are_unchanged],
+            resources={"lake": export_lake},
+            partition_key=SPEC,
+            instance=dagster_instance,
+        )
+
+    first = _release()
+    second = _release()
+
+    materialization = first.asset_materializations_for_node("exports__release")[0]
+    assert materialization.metadata["release"].value == 1
+    assert all(item.passed for item in first.get_asset_check_evaluations())
+    assert second.success
+    assert second.asset_materializations_for_node("exports__release") == []
+    assert list_export_release_numbers(paths=export_lake.paths, spec_name=SPEC) == [1]

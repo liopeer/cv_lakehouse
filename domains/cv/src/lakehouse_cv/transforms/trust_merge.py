@@ -6,8 +6,9 @@
 
 Gold picks the geometry of one member box and moves no box. The most trusted member for
 its class wins, and a curated box always wins. The class is the most specific class of
-the members that agree with the winner at the uplift IoU. A box is never dropped because
-another set lacks it. It is contested when a more trusted set covers its class there.
+the members that agree with the winner at the uplift IoU, when the crop vector agrees
+too. A box is never dropped because another set lacks it. It is contested when a more
+trusted set covers its class there.
 """
 
 from __future__ import annotations
@@ -28,6 +29,14 @@ from lakehouse_cv.transforms.box_matching import (
     compute_iou,
     hierarchy_compatibility,
     match_boxes,
+)
+from lakehouse_cv.transforms.uplift_embedding_check import (
+    CropKey,
+    EmbeddingIndex,
+    UpliftDecision,
+    UpliftOutcome,
+    check_uplift,
+    describe_rejection,
 )
 
 
@@ -97,6 +106,9 @@ class ImageMerge:
     # Sorted by box id.
     boxes: tuple[MergedBox, ...]
     findings: tuple[MergeFinding, ...]
+    # One per box whose class an uplift can refine, sorted by box id. A curated box
+    # has none.
+    uplift_decisions: tuple[UpliftDecision, ...] = ()
 
 
 class CoverageLookup(Protocol):
@@ -124,6 +136,8 @@ class TrustPolicy:
     uplift_iou_default: float
     match_iou_overrides: Mapping[str, float]
     uplift_iou_overrides: Mapping[str, float]
+    embedding_check: bool
+    embedding_uplift_margin: float
     # The matcher asks for the same classes on every pair of boxes.
     _cache: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -179,6 +193,8 @@ class TrustPolicy:
                 for override in trust.class_overrides
                 if override.uplift_iou is not None
             },
+            embedding_check=trust.embedding_check,
+            embedding_uplift_margin=trust.embedding_uplift_margin,
         )
 
     def rank(self, *, dataset: str, class_name: str) -> float:
@@ -242,13 +258,15 @@ def merge_image(
     coverage: CoverageLookup,
     policy: TrustPolicy,
     image_commercial_use: bool,
+    embeddings: EmbeddingIndex | None = None,
     deleted_box_ids: Collection[str] = frozenset(),
     confirmed_box_ids: Collection[str] = frozenset(),
 ) -> ImageMerge:
     """Merge the boxes of one image.
 
-    A curator deleted each box of `deleted_box_ids`, so it leaves with no vote. A
-    review confirmed each box of `confirmed_box_ids`.
+    Without `embeddings`, or with the check off in the policy, every uplift happens
+    unchecked. A curator deleted each box of `deleted_box_ids`, so it leaves with no
+    vote. A review confirmed each box of `confirmed_box_ids`.
     """
     deleted = frozenset(deleted_box_ids)
     confirmed = frozenset(confirmed_box_ids)
@@ -270,19 +288,23 @@ def merge_image(
     )
     merged: list[MergedBox] = []
     findings: list[MergeFinding] = []
+    decisions: list[tuple[str, UpliftDecision]] = []
     for cluster in result.clusters:
-        box, finding = _merge_cluster(
+        outcome = _merge_cluster(
             cluster=cluster,
+            image_key=image_key,
             by_id=by_id,
             superseded=superseded_by,
             confirmed=confirmed,
             coverage=coverage,
             policy=policy,
             image_commercial_use=image_commercial_use,
+            embeddings=embeddings if policy.embedding_check else None,
         )
-        merged.append(box)
-        if finding is not None:
-            findings.append(finding)
+        merged.append(outcome.box)
+        findings += outcome.findings
+        if outcome.decision is not None:
+            decisions.append((outcome.box.box_id, outcome.decision))
     findings += [
         MergeFinding(
             check=FindingCheck.CLASS_CONFLICT,
@@ -310,19 +332,31 @@ def merge_image(
         findings=tuple(
             sorted(findings, key=lambda finding: (finding.check, finding.box_id or ""))
         ),
+        uplift_decisions=tuple(
+            decision for _, decision in sorted(decisions, key=lambda item: item[0])
+        ),
     )
+
+
+@dataclass(frozen=True)
+class _ClusterMerge:
+    box: MergedBox
+    findings: tuple[MergeFinding, ...]
+    decision: UpliftDecision | None
 
 
 def _merge_cluster(
     *,
     cluster: MatchCluster,
+    image_key: str,
     by_id: Mapping[str, MergeBox],
     superseded: Mapping[str, Sequence[MergeBox]],
     confirmed: frozenset[str],
     coverage: CoverageLookup,
     policy: TrustPolicy,
     image_commercial_use: bool,
-) -> tuple[MergedBox, MergeFinding | None]:
+    embeddings: EmbeddingIndex | None,
+) -> _ClusterMerge:
     members = [by_id[box.box_id] for box in cluster.boxes]
     ranked = sorted(
         members,
@@ -353,6 +387,31 @@ def _merge_cluster(
     ]
     donor = _find_most_specific(voters=voters, tree=policy.tree) or winner
     is_curated = winner.dataset == CURATED_DATASET
+    decision = None
+    findings: list[MergeFinding] = []
+    # A curator saw the box, so the class of a curated box needs no vector.
+    if donor.class_name != winner.class_name and not is_curated:
+        decision = _decide_uplift(
+            image_key=image_key,
+            winner=winner,
+            voters=voters,
+            tree=policy.tree,
+            embeddings=embeddings,
+            margin=policy.embedding_uplift_margin,
+        )
+        donor = next(box for box in voters if box.class_name == decision.class_name)
+        findings += [
+            MergeFinding(
+                check=FindingCheck.UPLIFT_REJECTED_BY_EMBEDDING,
+                box_id=winner.box_id,
+                detail=describe_rejection(
+                    coarse=winner.class_name,
+                    score=score,
+                    margin=policy.embedding_uplift_margin,
+                ),
+            )
+            for score in decision.rejected
+        ]
     if is_curated:
         resolution = BoxResolution.CURATED
     elif donor.class_name != winner.class_name:
@@ -400,19 +459,55 @@ def _merge_cluster(
             winner.commercial_use and donor.commercial_use and image_commercial_use
         ),
     )
-    finding = (
-        None
-        if contesting is None
-        else MergeFinding(
-            check=FindingCheck.CONTESTED,
-            box_id=winner.box_id,
-            detail=(
-                f"{contesting} covers {winner.class_name} and has no box that matches "
-                f"this {winner.dataset} box"
-            ),
+    if contesting is not None:
+        findings.append(
+            MergeFinding(
+                check=FindingCheck.CONTESTED,
+                box_id=winner.box_id,
+                detail=(
+                    f"{contesting} covers {winner.class_name} and has no box that "
+                    f"matches this {winner.dataset} box"
+                ),
+            )
         )
+    return _ClusterMerge(box=merged, findings=tuple(findings), decision=decision)
+
+
+def _decide_uplift(
+    *,
+    image_key: str,
+    winner: MergeBox,
+    voters: Sequence[MergeBox],
+    tree: ClassTree,
+    embeddings: EmbeddingIndex | None,
+    margin: float,
+) -> UpliftDecision:
+    """Check the finer classes of the voters, most specific first.
+
+    The voters lie on one is_a chain, so a finer class has more ancestors.
+    """
+    candidates = sorted(
+        {
+            box.class_name
+            for box in voters
+            if tree.relation(first=box.class_name, second=winner.class_name)
+            == TreeRelation.DESCENDANT
+        },
+        key=lambda name: (-len(tree.is_a_ancestors(name)), name),
     )
-    return merged, finding
+    if embeddings is None:
+        return UpliftDecision(class_name=candidates[0], outcome=UpliftOutcome.UNCHECKED)
+    return check_uplift(
+        crop_vector=embeddings.find_crop_vector(
+            CropKey.rounded_from_box(
+                sha256=image_key, x=winner.x, y=winner.y, w=winner.w, h=winner.h
+            )
+        ),
+        coarse=winner.class_name,
+        fine_candidates=candidates,
+        class_vectors=embeddings.class_vectors,
+        margin=margin,
+    )
 
 
 def _find_most_specific(
