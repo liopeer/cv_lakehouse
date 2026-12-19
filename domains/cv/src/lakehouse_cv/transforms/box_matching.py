@@ -136,9 +136,11 @@ def match_boxes(
                 (left, right) if left.box_id < right.box_id else (right, left)
             )
             iou = compute_iou(first=first, second=second)
-            if iou <= 0.0 or iou < threshold(first, second):
+            if iou <= 0.0:
                 continue
             kind = compatibility(first, second)
+            if kind == PairKind.NONE or iou < threshold(first, second):
+                continue
             pair = BoxPair(first=first, second=second, iou=iou)
             if kind == PairKind.MATCH:
                 matches[(first.box_id, second.box_id)] = pair

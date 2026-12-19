@@ -25,3 +25,13 @@ class FindingCheck(StrEnum):
     CONTESTED = "contested"
     # Two sets box the same object as sibling classes, such as car and truck.
     CLASS_CONFLICT = "class_conflict"
+    # A set claims the class absent on the image, and another set boxes it there.
+    ABSENT_WITH_BOX = "absent_with_box"
+    # A box of a part lies outside every box of its whole on the image.
+    PART_OUTSIDE_PARENT = "part_outside_parent"
+    # A box of a whole holds no box of a part that a set covers in full there.
+    PARENT_WITHOUT_PART = "parent_without_part"
+    # The size of an image in silver differs from the size of its file.
+    SIZE_MISMATCH = "size_mismatch"
+    # One set holds the same bytes under two file names. Gold takes one of them.
+    DUPLICATE_FILE = "duplicate_file"

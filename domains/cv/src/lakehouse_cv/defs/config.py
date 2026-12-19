@@ -50,7 +50,7 @@ from lakehouse_cv.transforms.class_tables import (
     SourceCategories,
     build_class_tables,
     find_class_problems,
-    read_class_tables,
+    read_built_class_tables,
     read_decision_csv_texts,
 )
 from lakehouse_cv.transforms.coverage_rules import (
@@ -62,7 +62,6 @@ from lakehouse_cv.transforms.coverage_rules import (
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     publish_build,
-    read_classes_build,
     reuse_whole_build,
 )
 
@@ -201,10 +200,7 @@ def config_coverage_rules(
             data_version=dg.DataVersion(build_id),
             metadata={"build_id": build_id, "is_reused": True},
         )
-    read_classes_build(paths=lake.paths, build_id=classes_build_id)
-    class_tables = read_class_tables(
-        build_dir(layer_dir=lake.paths.config_dir("classes"), build_id=classes_build_id)
-    )
+    class_tables = read_built_class_tables(paths=lake.paths, build_id=classes_build_id)
     rows = read_coverage_rule_rows(COVERAGE_RULES_CSV)
     rules = expand_coverage_rules(
         rows=rows, source_class_map=class_tables["source_class_map"]

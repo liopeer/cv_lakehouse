@@ -33,7 +33,7 @@ from tests.lake_runs import (
     find_embedding_files,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
+    materialize_inputs,
 )
 
 DATASET = "wider_face"
@@ -146,7 +146,7 @@ def reuse_lake(
         name="TritonEmbedder",
         value=lambda url: reuse_lake.embedder,
     )
-    materialize_bronze_links(lake=resource, sources=bronze_sources)
+    materialize_inputs(lake=resource, sources=bronze_sources)
     reuse_lake.build_silver()
     return reuse_lake
 
