@@ -154,6 +154,10 @@ def test_an_export_syncs_into_its_dataset_with_the_targets_as_labels() -> None:
     )
     assert tags == [("drop.jpg", "role/test"), ("keep.jpg", "role/train")]
     assert "exports/person_head/boxes" in client.requested_tables
+    assert not any(
+        table.startswith("exports/") and table.endswith("embeddings")
+        for table in client.requested_tables
+    )
 
 
 def test_an_export_sample_never_takes_the_id_of_a_gold_sample() -> None:
