@@ -102,6 +102,7 @@ def _with(path: tuple[str | int, ...], value: object) -> dict[str, Any]:
         ),
         (_with(("splits", "test", "sources", 0, "images"), 0), "greater than 0"),
         (_with(("splits", "test", "sources", 0, "images"), "many"), "all"),
+        (_with(("splits", "test", "sources", 0, "images"), True), "integer"),
         (_with(("splits", "test", "sources", 0, "group"), "imagenet"), "imagenet"),
         (_with(("splits", "test", "sources", 0, "roles"), ["holdout"]), "holdout"),
         (_with(("splits", "test", "sources", 0, "roles"), []), "at least 1"),

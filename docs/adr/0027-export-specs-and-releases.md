@@ -22,7 +22,8 @@ lightly-train reads COCO JSON. It joins its image directory and `file_name` with
 ### The spec
 
 1. One YAML file per export holds the spec. `ExportSpec` in `contract/export_specs.py`
-   validates it, and rejects an unknown key.
+   validates it, and rejects an unknown key. With `studio: true`, LightlyStudio shows
+   the export as an editable dataset.
 2. `classes` maps each target name to synsets. A target takes the `is_a` subtree of each
    of its synsets. A synset is in one target only.
 3. The category id of a target is its position in the sorted target names, from 1. The
@@ -32,8 +33,8 @@ lightly-train reads COCO JSON. It joins its image directory and `file_name` with
 5. `splits` holds `test`, `val` and `train`, each optional. Each split has a coverage
    policy and at least one source.
 6. A source names a pixel group, a count or `all`, a selection and the merged gold roles
-   that it takes. `with_classes` takes an image with a box of a target. `random` takes
-   any image that the policy keeps.
+   that it takes. Without `roles`, a source takes every role. `with_classes` takes an
+   image with a box of a target. `random` takes any image that the policy keeps.
 
 ### The collapse
 
