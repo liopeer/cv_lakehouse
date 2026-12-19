@@ -1,0 +1,23 @@
+##
+## SPDX-License-Identifier: MIT
+## Copyright (c) 2025–2026 Lionel Peer
+##
+
+# Trust of each annotation set, per class subtree. curated always wins and takes no rank.
+match_iou: 0.70
+uplift_iou: 0.85
+ranks:
+  - {dataset: coco, class_name: null, rank: 50}
+  - {dataset: lvis, class_name: null, rank: 60}
+  - {dataset: coco_wholebody, class_name: null, rank: 40}
+  - {dataset: coco_wholebody, class_name: face.n.01, rank: 70}
+  - {dataset: open_images, class_name: null, rank: 50}
+  - {dataset: textocr, class_name: null, rank: 50}
+  - {dataset: hiertext, class_name: null, rank: 60}
+  - {dataset: wider_face, class_name: null, rank: 50}
+  - {dataset: wider_face, class_name: face.n.01, rank: 90}
+  - {dataset: pp4av, class_name: null, rank: 50}
+  - {dataset: pp4av, class_name: face.n.01, rank: 80}
+  - {dataset: pp4av, class_name: license_plate.n.01, rank: 80}
+class_overrides:
+  - {class_name: face.n.01, match_iou: 0.5, uplift_iou: null}

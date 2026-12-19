@@ -31,6 +31,11 @@ class CvSettings(LakeSettings):
     # The export of `studio/`, such as http://studio-sync:8002. Unset means that the
     # corrections assets fetch nothing, so a lake with no LightlyStudio still builds.
     studio_export_url: str | None = None
+    # The settings directory that the deployment repository mounts, such as
+    # /etc/cv-lakehouse/settings. Unset fails the settings assets. See ADR 0025.
+    settings_dir: str | None = None
+    # The export specs, one YAML file each. Unset means `<settings_dir>/export_specs`.
+    export_specs_dir: str | None = None
 
 
 class CvLakePaths(LakePaths):
@@ -41,6 +46,9 @@ class CvLakePaths(LakePaths):
 
     def embeddings_dir(self, name: str) -> UPath:
         return self.root / "silver" / f"{name}_embeddings"
+
+    def export_spec_dir(self, spec: str) -> UPath:
+        return self.config_dir("export_specs") / spec
 
     def gold_build_dir(self, build_id: str) -> UPath:
         return build_dir(layer_dir=self.gold_dir(), build_id=build_id)
