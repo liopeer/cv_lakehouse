@@ -24,6 +24,7 @@ RELEASE_MANIFEST = "_release.json"
 # file of the build, so a build that holds it is whole.
 BUILD_MANIFEST = "_build.json"
 CLASSES_MANIFEST = "_classes.json"
+MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 
 
@@ -142,6 +143,22 @@ class EmbeddingsManifest(BuildManifest):
     # The silver build whose rows the vectors cover.
     silver_build_id: str
     splits: list[str]
+
+
+class MediaManifest(BuildManifest):
+    """One build of a media asset."""
+
+    code_version: str
+    # The id of each input that the build id digests, by its asset key.
+    input_builds: dict[str, str] = Field(default_factory=dict)
+
+
+class MediaVectorsManifest(MediaManifest):
+    """The vectors of the media images, or of the crops of every silver box."""
+
+    embedding_model: str
+    # The version of the code, and the preprocessing that the server reports.
+    embedding_version: str
 
 
 class GoldSplit(BaseModel):
