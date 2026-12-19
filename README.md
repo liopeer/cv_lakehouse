@@ -279,6 +279,14 @@ that the set maps a category to. A row that names a class wins over `*`. The ass
 `config/coverage_rules` expands `*` on the classes, checks every row, and writes
 `config/coverage_rules/builds/<id>/coverage_rules.parquet`. Every set needs a rule.
 
+### Class embeddings
+
+The asset `config/class_embeddings` embeds each class as text with the MobileCLIP text
+encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class also
+gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class and
+prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. It fails when
+the Triton server does not answer. No export reads it.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |
@@ -469,6 +477,9 @@ $CV_LAKEHOUSE_ROOT/
   config/coverage_rules/
     _coverage_rules.json             the current build, and the build of the classes
     builds/<id>/coverage_rules.parquet   one row per set and class, with `*` expanded
+  config/class_embeddings/
+    _class_embeddings.json           the current build, and the build of the classes
+    builds/<id>/class_embeddings.parquet  one text vector per class and prompt
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
