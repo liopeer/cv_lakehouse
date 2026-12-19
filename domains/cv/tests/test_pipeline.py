@@ -9,12 +9,15 @@ from collections import Counter
 from pathlib import Path
 
 import dagster as dg
+import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from upath import UPath
 
 from lakehouse_core.bronze_asset import build_bronze_asset
 from lakehouse_core.bronze_manifest import BRONZE_MANIFEST
+from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.manifests import (
     SILVER_MANIFEST,
@@ -23,10 +26,13 @@ from lakehouse_cv.contract.manifests import (
 )
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
+    COVERAGE_SCHEMA,
     CROP_EMBEDDING_SCHEMA,
     EMBEDDING_SCHEMA,
     IMAGE_SCHEMA,
+    SilverImage,
     boxes_file,
+    coverage_file,
     crop_embeddings_file,
     embeddings_file,
     images_file,
@@ -36,13 +42,15 @@ from lakehouse_cv.defs import silver_embeddings as embeddings_defs
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.sources.base import detect_materialized_splits
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
+from lakehouse_cv.transforms.layer_builds import read_silver_manifest
+from lakehouse_cv.transforms.silver_writer import write_split
 from tests.fixtures import make_wider_face
 from tests.lake_runs import (
     DATASETS,
     find_embedding_files,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
+    materialize_inputs,
     run_assets,
 )
 
@@ -50,7 +58,7 @@ from tests.lake_runs import (
 def test_bronze_links_instead_of_downloading(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for name in DATASETS:
         bronze_dir = lake.paths.bronze_dir(name)
         manifest = read_manifest(
@@ -94,7 +102,7 @@ def test_bronze_rejects_a_link_to_an_incomplete_copy(
 def test_the_bronze_manifest_lists_every_published_file(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     manifest = read_manifest(
         path=lake.paths.bronze_dir("pp4av") / BRONZE_MANIFEST, model=CvBronzeManifest
     )
@@ -104,7 +112,7 @@ def test_the_bronze_manifest_lists_every_published_file(
 def test_silver_normalizes_every_dataset(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )
@@ -114,7 +122,10 @@ def test_silver_normalizes_every_dataset(
     )
     pp4av = find_silver_files(lake=lake, name="pp4av")
     assert set(manifest.splits) == {"test", "fisheye"}
-    assert classes_of(build_dir=pp4av, split="test") == {"face": 1, "license_plate": 1}
+    assert classes_of(build_dir=pp4av, split="test") == {
+        "face.n.01": 1,
+        "license_plate.n.01": 1,
+    }
 
     wider = find_silver_files(lake=lake, name="wider_face")
     assert num_rows(images_file(build_dir=wider, split="train")) == 3
@@ -128,13 +139,13 @@ def test_silver_normalizes_every_dataset(
     assert "attr_invalid" in attrs_of(build_dir=wider, split="train")
     assert "attr_is_group_of" not in attrs_of(build_dir=wider, split="train")
 
-    # Bronze holds a cat. Silver keeps its box under other, for a consumer to judge.
+    # Bronze holds a cat. Silver keeps its box under its synset.
     open_images = find_silver_files(lake=lake, name="open_images")
     # Three faces: one real, plus the crowd box and the depiction, both flagged.
     assert classes_of(build_dir=open_images, split="validation") == {
-        "face": 3,
-        "license_plate": 1,
-        "other": 1,
+        "face.n.01": 3,
+        "license_plate.n.01": 1,
+        "cat.n.01": 1,
     }
     assert attrs_of(build_dir=open_images, split="validation") == {
         "attr_is_group_of",
@@ -146,7 +157,7 @@ def test_silver_writes_no_embedding(
     embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
     """Silver means the same, whatever the environment."""
-    materialize_bronze_links(lake=embedding_lake, sources=bronze_sources)
+    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
     materialize_assets(
         lake=embedding_lake, assets=[silver_defs.build_silver_asset("wider_face")]
     )
@@ -155,13 +166,13 @@ def test_silver_writes_no_embedding(
         path.name
         for path in find_silver_files(lake=embedding_lake, name="wider_face").iterdir()
     }
-    assert names == {"_build.json", "images", "boxes"}
+    assert names == {"_build.json", "images", "boxes", "coverage"}
 
 
 def test_the_embeddings_fail_without_a_server(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("wider_face")])
 
     result = run_assets(
@@ -177,7 +188,7 @@ def test_the_embeddings_fail_without_a_server(
 def test_the_embeddings_cover_every_image_and_every_box(
     embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=embedding_lake, sources=bronze_sources)
+    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
     materialize_assets(
         lake=embedding_lake,
         assets=[
@@ -238,7 +249,7 @@ def test_a_silver_run_with_an_invalid_box_keeps_the_last_build(
     bronze_sources: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("wider_face")])
     manifest_path = lake.paths.silver_dir("wider_face") / SILVER_MANIFEST
     before = manifest_path.read_text()
@@ -265,7 +276,7 @@ def test_silver_keeps_the_current_build_and_the_one_before(
     bronze_sources: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for version in ("a", "b", "c"):
         monkeypatch.setattr(
             target=silver_defs, name="SILVER_LOGIC_VERSION", value=version
@@ -282,7 +293,7 @@ def test_silver_keeps_the_current_build_and_the_one_before(
 def test_a_silver_run_on_the_same_inputs_writes_nothing(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     first = materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset("wider_face")]
     )
@@ -308,7 +319,7 @@ def test_a_silver_run_on_the_same_inputs_writes_nothing(
 def test_silver_checks_pass(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for name in DATASETS:
         result = run_assets(
             assets=[
@@ -319,7 +330,7 @@ def test_silver_checks_pass(
         )
         assert result.success
         evaluations = result.get_asset_check_evaluations()
-        assert len(evaluations) == 3
+        assert len(evaluations) == 6
         assert all(evaluation.passed for evaluation in evaluations)
 
 
@@ -329,7 +340,7 @@ def test_silver_of_an_annotation_only_source_reads_the_images_of_coco(
     asset = silver_defs.build_silver_asset("lvis")
     assert dg.AssetKey(["bronze", "coco"]) in asset.dependency_keys
 
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[asset])
     manifest = read_manifest(
         path=lake.paths.silver_dir("lvis") / SILVER_MANIFEST, model=SilverManifest
@@ -343,7 +354,7 @@ def test_silver_of_an_annotation_only_source_reads_the_images_of_coco(
 def test_a_new_bronze_of_coco_makes_a_new_silver_of_lvis(
     lake: CvLakeResource, bronze_sources: dict[str, Path], tmp_path: Path
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("lvis")])
     first = read_manifest(
         path=lake.paths.silver_dir("lvis") / SILVER_MANIFEST, model=SilverManifest
@@ -372,7 +383,7 @@ def test_silver_writes_parquet_a_plain_reader_can_open(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
     """The layer has to be usable without our code, which is the point of Parquet."""
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )
@@ -391,4 +402,116 @@ def test_silver_writes_parquet_a_plain_reader_can_open(
         "0--Parade/a.jpg",
         "1--Handshaking/b.jpg",
         "2--Demonstration/c.jpg",
+    ]
+
+
+def test_silver_writes_the_claims_of_each_publisher(
+    lake: CvLakeResource, bronze_sources: dict[str, Path]
+) -> None:
+    materialize_inputs(lake=lake, sources=bronze_sources)
+    materialize_assets(
+        lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
+    )
+
+    for name in DATASETS:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        build = find_silver_files(lake=lake, name=name)
+        for split in manifest.splits:
+            assert pq.read_schema(coverage_file(build_dir=build, split=split)) == (
+                COVERAGE_SCHEMA
+            )
+    assert _read_claims(lake=lake, name="lvis") == [
+        ("train", "train2017/000000000001.jpg", "license_plate.n.01", "exhaustive"),
+        ("train", "train2017/000000000001.jpg", "person.n.01", "partial"),
+        ("val", "train2017/000000000002.jpg", "license_plate.n.01", "absent"),
+    ]
+    # The face of aaa is verified, but a group box covers some faces.
+    assert _read_claims(lake=lake, name="open_images") == [
+        ("train", "train_d/d1e.jpg", "face.n.01", "exhaustive"),
+        ("validation", "aaa.jpg", "face.n.01", "partial"),
+        ("validation", "aaa.jpg", "license_plate.n.01", "exhaustive"),
+        ("validation", "aaa.jpg", "man.n.01", "absent"),
+    ]
+    assert _read_claims(lake=lake, name="coco") == [
+        ("train", "000000000001.jpg", "person.n.01", "partial"),
+    ]
+    assert _read_claims(lake=lake, name="wider_face") == []
+
+
+def _read_claims(lake: CvLakeResource, name: str) -> list[tuple[str, ...]]:
+    files = find_silver_files(lake=lake, name=name) / "coverage" / "*.parquet"
+    with duckdb.connect() as connection:
+        return connection.execute(
+            f"select split, file_name, class_name, status from read_parquet('{files}') "
+            "order by all"
+        ).fetchall()
+
+
+def test_the_coverage_check_names_each_bad_claim(tmp_path: Path) -> None:
+    build_dir = UPath(tmp_path)
+    write_split(
+        build_dir=build_dir,
+        dataset="d",
+        split="train",
+        images=[SilverImage(file_name="a.jpg", width=10, height=10)],
+    )
+    key = {"dataset": "d", "split": "train"}
+    pq.write_table(
+        table=pa.Table.from_pylist(
+            mapping=[
+                {
+                    **key,
+                    "file_name": "a.jpg",
+                    "class_name": "face.n.01",
+                    "status": "partial",
+                },
+                {
+                    **key,
+                    "file_name": "a.jpg",
+                    "class_name": "cat.n.01",
+                    "status": "absent",
+                },
+                {
+                    **key,
+                    "file_name": "a.jpg",
+                    "class_name": "cat.n.01",
+                    "status": "partial",
+                },
+                {
+                    **key,
+                    "file_name": "a.jpg",
+                    "class_name": "dog.n.01",
+                    "status": "absent",
+                },
+                {
+                    **key,
+                    "file_name": "a.jpg",
+                    "class_name": "face.n.02",
+                    "status": "seen",
+                },
+                {
+                    **key,
+                    "file_name": "b.jpg",
+                    "class_name": "face.n.01",
+                    "status": "absent",
+                },
+            ],
+            schema=COVERAGE_SCHEMA,
+        ),
+        where=coverage_file(build_dir=build_dir, split="train"),
+    )
+
+    problems = silver_defs.find_coverage_problems(
+        store=LakeStore(root=str(tmp_path), storage_options={}),
+        build_dir=build_dir,
+        splits=["train"],
+        class_names={"face.n.01", "face.n.02", "cat.n.01"},
+    )
+
+    assert sorted(problems) == [
+        "train:a.jpg: repeated claim on cat.n.01",
+        "train:a.jpg: repeated claim on cat.n.01",
+        "train:a.jpg: unknown class dog.n.01",
+        "train:a.jpg: unknown status seen",
+        "train:b.jpg: no image row",
     ]

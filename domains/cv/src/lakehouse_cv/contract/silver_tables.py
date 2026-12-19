@@ -4,9 +4,10 @@
 #
 """The Parquet schema that silver writes.
 
-Two files per split. One row per image, and one row per box that joins back to it on
-`(dataset, split, file_name)`. A row per box alone would lose an image that carries no
-box, and a detector needs those negatives.
+Three files per split. One row per image, one row per box, and one row per claim of the
+publisher, each joining back to the image on `(dataset, split, file_name)`. A row per
+box alone would lose an image that carries no box, and a detector needs those
+negatives.
 
 The asset `silver/<dataset>_embeddings` writes two more files per split: the
 MobileCLIP vectors, one per image and one per box crop. A vector is 2 KB next to a box
@@ -79,7 +80,7 @@ BOX_SCHEMA = pa.schema(
         pa.field(name="file_name", type=pa.string(), nullable=False),
         pa.field(name="box_id", type=pa.string(), nullable=False),
         pa.field(name="box_index", type=pa.int32(), nullable=False),
-        pa.field(name="class_id", type=pa.int32(), nullable=False),
+        # A synset of `config/classes`, such as `person.n.01`.
         pa.field(name="class_name", type=pa.string(), nullable=False),
         pa.field(name="source_class", type=pa.string()),
         pa.field(name="x", type=pa.float64(), nullable=False),
@@ -92,6 +93,19 @@ BOX_SCHEMA = pa.schema(
         pa.field(name="origin", type=pa.string(), nullable=False),
         pa.field(name="is_class_corrected", type=pa.bool_(), nullable=False),
         pa.field(name="is_geometry_corrected", type=pa.bool_(), nullable=False),
+    ]
+)
+
+# The claims of the publisher per image: what a missing box of a class means there. See
+# ADR 0023 and ADR 0031.
+COVERAGE_SCHEMA = pa.schema(
+    [
+        pa.field(name="dataset", type=pa.string(), nullable=False),
+        pa.field(name="split", type=pa.string(), nullable=False),
+        pa.field(name="file_name", type=pa.string(), nullable=False),
+        pa.field(name="class_name", type=pa.string(), nullable=False),
+        # A value of `CoverageStatus`.
+        pa.field(name="status", type=pa.string(), nullable=False),
     ]
 )
 
@@ -154,7 +168,14 @@ SILVER_TABLES: tuple[TableSpec, ...] = (
         layer=Layer.SILVER,
         schema=BOX_SCHEMA,
         key=("box_id",),
-        description="One row per box on a canonical class, flagged boxes included.",
+        description="One row per box on a synset, flagged boxes included.",
+    ),
+    TableSpec(
+        name="coverage",
+        layer=Layer.SILVER,
+        schema=COVERAGE_SCHEMA,
+        key=("dataset", "split", "file_name", "class_name"),
+        description="One row per claim of the publisher on an image and a synset.",
     ),
     TableSpec(
         name="embeddings",
@@ -184,6 +205,10 @@ def boxes_file(build_dir: UPath, split: str) -> UPath:
     return build_dir / "boxes" / f"{split}.parquet"
 
 
+def coverage_file(build_dir: UPath, split: str) -> UPath:
+    return build_dir / "coverage" / f"{split}.parquet"
+
+
 def embeddings_file(build_dir: UPath, split: str) -> UPath:
     return build_dir / "embeddings" / f"{split}.parquet"
 
@@ -201,7 +226,7 @@ class BoxOrigin:
 
 @dataclass(frozen=True)
 class SilverBox:
-    """One box on a canonical class, in pixel XYWH, clipped to its image.
+    """One box on a synset, in pixel XYWH, clipped to its image.
 
     `box_id` names the box across layers and tools. `box_index` only numbers the boxes
     of one image, and shifts when a box drops.
@@ -209,7 +234,6 @@ class SilverBox:
 
     box_id: str
     box_index: int
-    class_id: int
     class_name: str
     source_class: str
     x: float
@@ -224,10 +248,17 @@ class SilverBox:
 
 
 @dataclass(frozen=True)
+class SilverCoverage:
+    class_name: str
+    status: str
+
+
+@dataclass(frozen=True)
 class SilverImage:
-    """One image and the boxes that survived normalisation."""
+    """One image, the boxes that survived normalisation, and the claims on it."""
 
     file_name: str
     width: int
     height: int
     boxes: tuple[SilverBox, ...] = ()
+    coverage: tuple[SilverCoverage, ...] = ()

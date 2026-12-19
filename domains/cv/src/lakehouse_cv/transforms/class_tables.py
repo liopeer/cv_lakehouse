@@ -21,6 +21,7 @@ from typing import Self
 import pyarrow as pa
 from upath import UPath
 
+from lakehouse_core.fingerprints import sha256_fingerprint
 from lakehouse_core.parquet_files import read_parquet_table
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import (
@@ -34,7 +35,10 @@ from lakehouse_cv.contract.config_tables import (
     MappedBy,
     class_table_file,
 )
+from lakehouse_cv.contract.manifests import build_dir
+from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.wordnet import NounSynset
+from lakehouse_cv.transforms.layer_builds import read_classes_build
 
 CONFIG_CSV_DIR = Path(__file__).resolve().parent.parent / "config"
 
@@ -80,6 +84,53 @@ def read_class_tables(build_dir: UPath) -> dict[str, pa.Table]:
         )
         for table in CLASS_TABLES
     }
+
+
+def read_built_class_tables(
+    *, paths: CvLakePaths, build_id: str
+) -> dict[str, pa.Table]:
+    """Read the tables of a whole build of `config/classes`."""
+    read_classes_build(paths=paths, build_id=build_id)
+    return read_class_tables(
+        build_dir(layer_dir=paths.config_dir("classes"), build_id=build_id)
+    )
+
+
+def select_class_by_source(
+    *, dataset: str, source_class_map: pa.Table
+) -> dict[str, str]:
+    return {
+        row["source_class"]: row["class_name"]
+        for row in source_class_map.to_pylist()
+        if row["dataset"] == dataset
+    }
+
+
+def derive_class_slice_fingerprint(
+    *, dataset: str, tables: Mapping[str, pa.Table]
+) -> str:
+    """Digest the part of the classes that the silver of one dataset reads.
+
+    That is its rows of `source_class_map`, every class name and every is_a edge. The
+    target flags are not a part, so a new target rebuilds no silver.
+    """
+    class_by_source = select_class_by_source(
+        dataset=dataset, source_class_map=tables["source_class_map"]
+    )
+    return sha256_fingerprint(
+        [
+            *(f"map {key}={value}" for key, value in sorted(class_by_source.items())),
+            *(
+                f"class {name}"
+                for name in sorted(tables["classes"].column("class_name").to_pylist())
+            ),
+            *sorted(
+                f"is_a {edge['child']}>{edge['parent']}"
+                for edge in tables["class_edges"].to_pylist()
+                if edge["relation"] == ClassRelation.IS_A.value
+            ),
+        ]
+    )
 
 
 def read_decision_csv_texts(csv_dir: Path) -> list[str]:
@@ -266,22 +317,20 @@ def find_class_problems(
         for row in decisions.target_classes
         if row["class_name"] not in class_names
     )
+    problems.extend(
+        f"part_of_edges: {row['child']} > {row['parent']} names {row[end]}, "
+        "which is not a class"
+        for row in decisions.part_of_edges
+        for end in ("child", "parent")
+        if row[end] not in class_names
+    )
     for edge in edges:
         problems.extend(
             f"class_edges: unknown class {edge[end]}"
             for end in ("child", "parent")
             if edge[end] not in class_names
         )
-    for relation in ClassRelation:
-        cycle = find_class_cycle(
-            [
-                (edge["child"], edge["parent"])
-                for edge in edges
-                if edge["relation"] == relation.value
-            ]
-        )
-        if cycle is not None:
-            problems.append(f"class_edges: the {relation} cycle {' -> '.join(cycle)}")
+    problems.extend(find_class_cycle_problems(edges))
     tree = ClassTree.from_tables(
         classes=tables["classes"], class_edges=tables["class_edges"]
     )
@@ -299,6 +348,39 @@ def find_class_problems(
             problems.append(f"{where} is not lower case")
         if row["mapped_by"] not in mapped_by:
             problems.append(f"{where} has the unknown mapped_by {row['mapped_by']}")
+    return problems
+
+
+def find_class_cycle_problems(edges: Sequence[Mapping[str, str]]) -> list[str]:
+    cycles = {
+        relation: find_class_cycle(
+            [
+                (edge["child"], edge["parent"])
+                for edge in edges
+                if edge["relation"] == relation.value
+            ]
+        )
+        for relation in ClassRelation
+    }
+    problems = [
+        f"class_edges: the {relation} cycle {' -> '.join(cycle)}"
+        for relation, cycle in cycles.items()
+        if cycle is not None
+    ]
+    spatial = (ClassRelation.IS_A, ClassRelation.PART_OF)
+    if any(cycles[relation] is not None for relation in spatial):
+        return problems
+    mixed_cycle = find_class_cycle(
+        [
+            (edge["child"], edge["parent"])
+            for edge in edges
+            if edge["relation"] in {relation.value for relation in spatial}
+        ]
+    )
+    if mixed_cycle is not None:
+        problems.append(
+            f"class_edges: the is_a and part_of cycle {' -> '.join(mixed_cycle)}"
+        )
     return problems
 
 
