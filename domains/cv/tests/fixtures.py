@@ -514,7 +514,7 @@ FIXTURE_TARGET_CLASSES = (
 
 def make_wordnet(root: Path) -> UPath:
     """WordNet 3.0 as its archive unpacks, with a licence line on top of each file."""
-    dict_dir = root / "WordNet-3.0" / "WordNet-3.0" / "dict"
+    dict_dir = root / "WordNet-3.0" / "dict"
     dict_dir.mkdir(parents=True)
     licence = "  1 This software and database is being provided to you\n"
     (dict_dir / "index.noun").write_text(
