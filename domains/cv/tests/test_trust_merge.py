@@ -8,6 +8,7 @@ import math
 
 import pytest
 
+from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.deployment_settings import TrustSettings
 from lakehouse_cv.contract.merge_vocabulary import BoxResolution, FindingCheck
@@ -186,6 +187,48 @@ def test_a_finer_claim_wins_over_the_coarser_one() -> None:
         image_commercial_use=True,
     )
     assert not merge.boxes[0].contested
+
+
+def test_claims_at_an_equal_number_of_steps_resolve_by_class_name() -> None:
+    parents = {
+        "man.n.01": frozenset({"adult.n.01", "male.n.02"}),
+        "adult.n.01": frozenset({"person.n.01"}),
+        "male.n.02": frozenset({"person.n.01"}),
+    }
+    tree = ClassTree(
+        names=frozenset({"man.n.01", "adult.n.01", "male.n.02", "person.n.01"}),
+        targets=frozenset(),
+        is_a_parents=parents,
+        ancestors={
+            "man.n.01": frozenset({"adult.n.01", "male.n.02", "person.n.01"}),
+            "adult.n.01": frozenset({"person.n.01"}),
+            "male.n.02": frozenset({"person.n.01"}),
+        },
+    )
+    merge = merge_image(
+        image_key="m",
+        boxes=[make_box(dataset="coco", box_id="m", class_name="man.n.01")],
+        coverage=MappedCoverage(
+            statuses={
+                ("lvis", "adult.n.01"): CoverageStatus.EXHAUSTIVE,
+                ("lvis", "male.n.02"): CoverageStatus.ABSENT,
+            }
+        ),
+        policy=TrustPolicy.from_settings(
+            trust=TrustSettings.model_validate(
+                {
+                    "ranks": [
+                        {"dataset": "coco", "class_name": None, "rank": 50},
+                        {"dataset": "lvis", "class_name": None, "rank": 60},
+                    ]
+                }
+            ),
+            tree=tree,
+            set_names=["coco", "lvis"],
+        ),
+        image_commercial_use=True,
+    )
+    assert merge.boxes[0].contested
 
 
 def test_the_rank_takes_the_nearest_ranked_subtree() -> None:

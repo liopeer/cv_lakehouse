@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.13.0](https://github.com/liopeer/cv_lakehouse/compare/v0.12.0...v0.13.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cv:** write synsets in silver and keep the target synsets in gold ([#104](https://github.com/liopeer/cv_lakehouse/issues/104))
+
+### Features
+
+* **cv:** add config/class_embeddings ([#113](https://github.com/liopeer/cv_lakehouse/issues/113)) ([3b4300c](https://github.com/liopeer/cv_lakehouse/commit/3b4300c475df8bcb424f453d3a1c6929baf91972))
+* **cv:** add part_of edges for faces, heads and vehicles ([#117](https://github.com/liopeer/cv_lakehouse/issues/117)) ([15dc6e5](https://github.com/liopeer/cv_lakehouse/commit/15dc6e5f5ae62caca64de4bc234381572fea5567))
+* **cv:** embed images and crops by their bytes ([#102](https://github.com/liopeer/cv_lakehouse/issues/102)) ([2c2cc6f](https://github.com/liopeer/cv_lakehouse/commit/2c2cc6f12c9a430d1d231d0bc6ea20f6d55add98))
+* **cv:** embed text with the triton text encoder ([#112](https://github.com/liopeer/cv_lakehouse/issues/112)) ([22949b5](https://github.com/liopeer/cv_lakehouse/commit/22949b5de9fba1ca4d9296df217107d8f1b2c75c))
+* **cv:** find near duplicate images across pixel groups ([#103](https://github.com/liopeer/cv_lakehouse/issues/103)) ([a0eee02](https://github.com/liopeer/cv_lakehouse/commit/a0eee029dfedee9524a9de13ce7372b8c812bd0a))
+* **cv:** pin the deployment settings as config assets ([#105](https://github.com/liopeer/cv_lakehouse/issues/105)) ([357316c](https://github.com/liopeer/cv_lakehouse/commit/357316ccb2272e8e8a74771ab6186663225a1f54))
+* **cv:** write synsets in silver and keep the target synsets in gold ([#104](https://github.com/liopeer/cv_lakehouse/issues/104)) ([242b588](https://github.com/liopeer/cv_lakehouse/commit/242b5881eb4bf74727e2a7686c2e65e5ceadf719))
+* **cv:** write the coverage claims of each publisher in silver ([#107](https://github.com/liopeer/cv_lakehouse/issues/107)) ([f91eab1](https://github.com/liopeer/cv_lakehouse/commit/f91eab1e8beadbbbd8ba704a9e4b9c5e02156e8f))
+
+
+### Bug Fixes
+
+* **cv:** find the wordnet dict where its archive unpacks ([#115](https://github.com/liopeer/cv_lakehouse/issues/115)) ([abf1b4e](https://github.com/liopeer/cv_lakehouse/commit/abf1b4e5a9dccb2e47c16086e3e560d0fbc804ac))
+
+## [0.12.0](https://github.com/liopeer/cv_lakehouse/compare/v0.11.0...v0.12.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* move the class tables from the layer reference to the group config ([#95](https://github.com/liopeer/cv_lakehouse/issues/95))
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87))
+
+### Features
+
+* **cv:** add the class tree of the is_a edges ([#100](https://github.com/liopeer/cv_lakehouse/issues/100)) ([d77f768](https://github.com/liopeer/cv_lakehouse/commit/d77f768c1fc85d349b3c61049efd1e829bf09875))
+* **cv:** add the class vocabulary as reference tables ([#90](https://github.com/liopeer/cv_lakehouse/issues/90)) ([b49ebff](https://github.com/liopeer/cv_lakehouse/commit/b49ebff830804addd7786864d16cb4e42478da72))
+* **cv:** add the coverage rules as the asset config/coverage_rules ([#98](https://github.com/liopeer/cv_lakehouse/issues/98)) ([8007e8e](https://github.com/liopeer/cv_lakehouse/commit/8007e8e4cded01140247023522c892e3cf90667b))
+* **cv:** add the media tables and the image sources ([#99](https://github.com/liopeer/cv_lakehouse/issues/99)) ([c78ab54](https://github.com/liopeer/cv_lakehouse/commit/c78ab5405b6890da38e1cdf3b1d822ec40091b64))
+* **cv:** hash every image file with its size, dimensions and phash ([#101](https://github.com/liopeer/cv_lakehouse/issues/101)) ([8835724](https://github.com/liopeer/cv_lakehouse/commit/8835724d27471abb2f52c284c0fe41ec2e0a1df4))
+* **cv:** key the classes by WordNet synsets and add every source class ([#91](https://github.com/liopeer/cv_lakehouse/issues/91)) ([cfdb0da](https://github.com/liopeer/cv_lakehouse/commit/cfdb0daa0d6e136ed729ffae76550d6b4cd4e806))
+
+
+### Refactoring
+
+* **cv:** move the vector cache out of the silver embeddings ([#97](https://github.com/liopeer/cv_lakehouse/issues/97)) ([0d26600](https://github.com/liopeer/cv_lakehouse/commit/0d26600fcd0ea90818cf94da79e72d150abd4014))
+* move the class tables from the layer reference to the group config ([#95](https://github.com/liopeer/cv_lakehouse/issues/95)) ([0c26633](https://github.com/liopeer/cv_lakehouse/commit/0c2663348808c3e524ddb7eaa6b45b5fb15cbadb))
+
+
+### Documentation
+
+* **adr:** give each layer one job, pin every outside input, and record coverage ([#93](https://github.com/liopeer/cv_lakehouse/issues/93)) ([54dfbbd](https://github.com/liopeer/cv_lakehouse/commit/54dfbbd0ccaa067c29d87939069e4eef2126e78c))
+* **adr:** key images by their bytes ([#94](https://github.com/liopeer/cv_lakehouse/issues/94)) ([497dd97](https://github.com/liopeer/cv_lakehouse/commit/497dd97158a0c118ed62f22dd5ba0fc1de774d4a))
+* list casual conversations v2 and the aria gen 2 pilot dataset as candidates ([#92](https://github.com/liopeer/cv_lakehouse/issues/92)) ([8eb97d4](https://github.com/liopeer/cv_lakehouse/commit/8eb97d445bcae9d855af87a77d106f454bdcf69e))
+
+
+### Build and dependencies
+
+* **studio:** upgrade lightly-studio to 1.5.0 and duckdb to 2 ([#87](https://github.com/liopeer/cv_lakehouse/issues/87)) ([b8db24d](https://github.com/liopeer/cv_lakehouse/commit/b8db24d2749c799034198811f1454c471273424e))
+
 ## [0.11.0](https://github.com/liopeer/cv_lakehouse/compare/v0.10.0...v0.11.0) (2026-10-20)
 
 
