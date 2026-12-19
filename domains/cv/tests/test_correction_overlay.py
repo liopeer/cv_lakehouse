@@ -16,7 +16,6 @@ from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.box_identity import derive_box_id
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import CLASS_EDGE_SCHEMA, CLASS_SCHEMA
-from lakehouse_cv.contract.correction_actions import CorrectionAction
 from lakehouse_cv.contract.manifests import SILVER_MANIFEST, SilverManifest
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
@@ -32,6 +31,7 @@ from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.transforms.correction_overlay import (
     BoxEvent,
     Correction,
+    CorrectionAction,
     CorrectionOverlay,
     fold_event,
     resolve_label_class,
