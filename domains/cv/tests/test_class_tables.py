@@ -240,6 +240,15 @@ def test_good_decisions_hold_no_problem() -> None:
             {"target_classes": [{"class_name": "car.n.01"}]},
             "target_classes: unknown class car.n.01",
         ),
+        (
+            {
+                "target_classes": [
+                    {"class_name": "person.n.01"},
+                    {"class_name": "man.n.01"},
+                ]
+            },
+            "target_classes: person.n.01 is an is_a ancestor of the target man.n.01",
+        ),
     ],
 )
 def test_a_bad_decision_is_a_problem(
