@@ -6,7 +6,7 @@
 
 A training run names the release it read, so two runs on one release compare. A release
 is a copy of the split files of one build, under `exports/<spec>/releases/rNNNN/`. A
-release takes its final name when it is whole, and no run changes it. See ADR 0017 and
+release counts when its manifest is written, and no run changes it. See ADR 0017 and
 ADR 0027.
 """
 
@@ -125,6 +125,8 @@ def write_export_release(
     release_dir = paths.export_release_dir(spec=spec_name, release=release)
     staging_dir = release_dir.with_name(f".{release_dir.name}.staging")
     remove_tree(staging_dir)
+    # A run that failed after the move leaves the directory without a manifest.
+    remove_tree(release_dir)
 
     build_dir = paths.export_build_dir(spec=spec_name, build_id=build.build_id)
     files: list[ReleaseFile] = []
@@ -156,9 +158,10 @@ def write_export_release(
         build=build,
         files=files,
     )
-    # The manifest goes last, so a release without it is no release.
-    write_manifest(path=staging_dir / RELEASE_MANIFEST, manifest=manifest)
+    # On an object store, a move copies file by file, and `_release.json` sorts first.
+    # The manifest goes in after the move, so a release without it is no release.
     move_tree(source=staging_dir, target=release_dir)
+    write_manifest(path=release_dir / RELEASE_MANIFEST, manifest=manifest)
     return manifest
 
 
