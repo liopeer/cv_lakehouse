@@ -86,8 +86,8 @@ Every run writes every image and every box of gold, and keeps no record of what 
 wrote. It updates a row in place by its id, so a run of the same gold changes nothing.
 
 The lake owns the annotations. A box that gold does not hold is deleted. The lake also
-owns the tags `role/`. A tag that a curator adds or removes stays in
-LightlyStudio, and the lake never reads it.
+owns the tags `role/`. Any other tag that a curator adds or removes stays in
+LightlyStudio. The lake reads only the tag `lakehouse/reviewed`, through the export.
 
 A curator's edit wins until gold holds it:
 
@@ -167,6 +167,7 @@ the same: an edit that the lake did not fetch yet is lost with the database.
 | `CV_LAKEHOUSE_STUDIO_SYNC_INTERVAL_SECONDS` | sync | the pause between two runs. 3600 by default |
 | `CV_LAKEHOUSE_STUDIO_MAX_IMAGES_PER_DATASET` | sync | the cap of a LightlyStudio dataset. 500000 by default |
 | `CV_LAKEHOUSE_STUDIO_EXPORT_PORT` | sync | the port of the export. 8002 by default |
+| `CV_LAKEHOUSE_STUDIO_REQUEST_TIMEOUT_SECONDS` | sync | the longest wait for one answer of the gold API. 300 by default |
 | `CV_LAKEHOUSE_STUDIO_ROWS_PER_PAGE` | sync | the rows of one request for images and boxes. 50000 by default |
 | `CV_LAKEHOUSE_STUDIO_EMBEDDING_ROWS_PER_PAGE` | sync | the rows of one request for embeddings. 5000 by default |
 | `CV_LAKEHOUSE_STUDIO_STATEMENT_TIMEOUT_SECONDS` | sync | the longest that one SQL statement of a sync runs. 1800 by default |

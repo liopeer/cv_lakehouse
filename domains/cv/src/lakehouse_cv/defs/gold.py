@@ -53,7 +53,7 @@ from lakehouse_cv.transforms.gold_merge_build import (
 from lakehouse_cv.transforms.layer_builds import read_silver_build, silver_build_dir
 
 # Bump this when the rules of the merge change.
-GOLD_GROUP_LOGIC_VERSION = "2"
+GOLD_GROUP_LOGIC_VERSION = "3"
 
 
 class GoldGroupConfig(dg.Config):
@@ -170,6 +170,7 @@ def build_gold_group_asset(group: PixelGroup) -> dg.AssetsDefinition:
                 "num_merged_images": build.counts.num_merged_images,
                 "num_boxes": build.counts.num_boxes,
                 "num_coverage": build.counts.num_coverage,
+                "num_queued_images": build.counts.num_queued_images,
                 "num_boxes_by_resolution": dg.MetadataValue.json(
                     dict(build.counts.resolutions)
                 ),
