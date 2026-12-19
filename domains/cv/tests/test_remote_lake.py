@@ -24,15 +24,22 @@ from moto.server import ThreadedMotoServer
 from upath import UPath
 
 from lakehouse_cv.contract.manifests import CvBronzeManifest
+from lakehouse_cv.contract.pixel_groups import PixelGroup
 from lakehouse_cv.defs import gold as gold_defs
 from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs import silver_embeddings as embeddings_defs
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.gold_api.app import create_app
 from tests.fakes import FakeEmbedder
-from tests.lake_runs import DATASETS, materialize_assets, materialize_inputs
+from tests.lake_runs import (
+    DATASETS,
+    materialize_assets,
+    materialize_gold_inputs,
+    materialize_inputs,
+)
 
 BUCKET = "lake"
+DEV_SETTINGS = Path(__file__).parents[3] / "dev" / "settings"
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +81,7 @@ def remote_lake(request: pytest.FixtureRequest) -> CvLakeResource:
             root=f"memory://{prefix}/lake",
             download_workers=2,
             request_timeout_seconds=5.0,
+            settings_dir=str(DEV_SETTINGS),
         )
     endpoint = request.getfixturevalue("s3_endpoint")
     return CvLakeResource(
@@ -83,24 +91,31 @@ def remote_lake(request: pytest.FixtureRequest) -> CvLakeResource:
         ),
         download_workers=2,
         request_timeout_seconds=5.0,
+        settings_dir=str(DEV_SETTINGS),
     )
 
 
 def test_silver_and_gold_build_on_a_remote_lake(
-    lake: CvLakeResource,
+    tmp_path: Path,
     remote_lake: CvLakeResource,
     bronze_sources: dict[str, UPath],
 ) -> None:
+    lake = CvLakeResource(
+        root=str(tmp_path / "lake"),
+        download_workers=2,
+        request_timeout_seconds=5.0,
+        settings_dir=str(DEV_SETTINGS),
+    )
     # One Dagster instance records both lakes, so each lake builds before the next.
     materialize_inputs(lake=lake, sources=bronze_sources)
-    _build_silver_and_gold(lake)
+    _build_silver_and_gold(lake=lake, scratch_dir=tmp_path / "local")
     remote_sources = {
         name: remote_lake.store.root.parent / "external" / name for name in DATASETS
     }
     for name, copy_dir in remote_sources.items():
         _upload_tree(source=Path(str(bronze_sources[name])), target=copy_dir)
     materialize_inputs(lake=remote_lake, sources={**bronze_sources, **remote_sources})
-    _build_silver_and_gold(remote_lake)
+    _build_silver_and_gold(lake=remote_lake, scratch_dir=tmp_path / "remote")
 
     for name in DATASETS:
         bronze = CvBronzeManifest.model_validate_json(
@@ -117,21 +132,18 @@ def test_silver_and_gold_build_on_a_remote_lake(
     assert _read_boxes(remote_lake) == local_boxes
 
 
-def _build_silver_and_gold(lake: CvLakeResource) -> None:
+def _build_silver_and_gold(*, lake: CvLakeResource, scratch_dir: Path) -> None:
+    materialize_gold_inputs(lake=lake, scratch_dir=scratch_dir)
     materialize_assets(
         lake=lake,
         assets=[
-            *(silver_defs.build_silver_asset(name) for name in DATASETS),
+            *(gold_defs.build_gold_group_asset(group) for group in PixelGroup),
             *(
                 check
-                for name in DATASETS
-                for check in silver_defs.build_silver_checks(name)
+                for group in PixelGroup
+                for check in gold_defs.build_gold_group_checks(group)
             ),
         ],
-    )
-    materialize_assets(
-        lake=lake,
-        assets=[gold_defs.build_gold_asset(), *gold_defs.build_gold_checks()],
     )
 
 
