@@ -317,22 +317,20 @@ def find_class_problems(
         for row in decisions.target_classes
         if row["class_name"] not in class_names
     )
+    problems.extend(
+        f"part_of_edges: {row['child']} > {row['parent']} names {row[end]}, "
+        "which is not a class"
+        for row in decisions.part_of_edges
+        for end in ("child", "parent")
+        if row[end] not in class_names
+    )
     for edge in edges:
         problems.extend(
             f"class_edges: unknown class {edge[end]}"
             for end in ("child", "parent")
             if edge[end] not in class_names
         )
-    for relation in ClassRelation:
-        cycle = find_class_cycle(
-            [
-                (edge["child"], edge["parent"])
-                for edge in edges
-                if edge["relation"] == relation.value
-            ]
-        )
-        if cycle is not None:
-            problems.append(f"class_edges: the {relation} cycle {' -> '.join(cycle)}")
+    problems.extend(find_class_cycle_problems(edges))
     tree = ClassTree.from_tables(
         classes=tables["classes"], class_edges=tables["class_edges"]
     )
@@ -350,6 +348,39 @@ def find_class_problems(
             problems.append(f"{where} is not lower case")
         if row["mapped_by"] not in mapped_by:
             problems.append(f"{where} has the unknown mapped_by {row['mapped_by']}")
+    return problems
+
+
+def find_class_cycle_problems(edges: Sequence[Mapping[str, str]]) -> list[str]:
+    cycles = {
+        relation: find_class_cycle(
+            [
+                (edge["child"], edge["parent"])
+                for edge in edges
+                if edge["relation"] == relation.value
+            ]
+        )
+        for relation in ClassRelation
+    }
+    problems = [
+        f"class_edges: the {relation} cycle {' -> '.join(cycle)}"
+        for relation, cycle in cycles.items()
+        if cycle is not None
+    ]
+    spatial = (ClassRelation.IS_A, ClassRelation.PART_OF)
+    if any(cycles[relation] is not None for relation in spatial):
+        return problems
+    mixed_cycle = find_class_cycle(
+        [
+            (edge["child"], edge["parent"])
+            for edge in edges
+            if edge["relation"] in {relation.value for relation in spatial}
+        ]
+    )
+    if mixed_cycle is not None:
+        problems.append(
+            f"class_edges: the is_a and part_of cycle {' -> '.join(mixed_cycle)}"
+        )
     return problems
 
 

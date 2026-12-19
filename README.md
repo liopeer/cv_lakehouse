@@ -293,6 +293,24 @@ A category without a row falls to `other.n.01`. Silver keeps the box, and the ch
 that set only. A change of `target_classes.csv` rebuilds gold only, when each target
 is already a class.
 
+A `part_of` edge names a part box that lies inside a parent box. The edges:
+
+| Part | Parent |
+| --- | --- |
+| `eye.n.01`, `nose.n.01`, `mouth.n.02` | `face.n.01` |
+| `face.n.01`, `ear.n.01` | `head.n.01` |
+| `head.n.01`, `hand.n.01` | `person.n.01` |
+| `wheel.n.01`, `license_plate.n.01` | `motor_vehicle.n.01` |
+| `wheel.n.01` | `bicycle.n.01` |
+
+An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
+asset reads the edges yet. A later change checks the parts in gold.
+
+The asset `config/classes` fails when an edge names a name that is not a class. It
+also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
+together. See [ADR 0033](docs/adr/0033-is-a-and-part-of-form-no-cycle-together.md).
+
 ### Coverage
 
 A coverage claim says what a missing box means. It names a set, an image, a class and a
