@@ -21,6 +21,7 @@ from lakehouse_cv.contract.media_tables import (
     image_files_file,
     media_images_file,
 )
+from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms import image_files, vector_cache
 from lakehouse_cv.transforms.image_files import (
     ImageFileCount,
@@ -28,6 +29,7 @@ from lakehouse_cv.transforms.image_files import (
     list_bronze_images,
     memo_dir,
     merge_media_images,
+    select_image_archives,
     write_image_files_build,
 )
 from tests.test_image_bytes import encode_image, make_image
@@ -233,3 +235,29 @@ def test_the_images_of_two_sources_merge_by_sha256(copy: _Copy, tmp_path: Path) 
 
     assert count == 5
     assert pq.read_table(target).schema == MEDIA_IMAGE_SCHEMA
+
+
+@pytest.mark.parametrize(argnames="image_source", argvalues=IMAGE_SOURCES)
+def test_each_image_source_names_pinned_archives(image_source: str) -> None:
+    source = SOURCE_BY_NAME[image_source]
+
+    selected = select_image_archives(
+        published_files=source.published_files, image_archives=source.image_archives
+    )
+
+    assert selected
+    assert all(published_file.unpacked_path is not None for published_file in selected)
+
+
+def test_the_open_images_masks_are_no_image_archive() -> None:
+    archives = SOURCE_BY_NAME["open_images"].image_archives
+
+    assert "train_0.tar.gz" in archives
+    assert not [path for path in archives if "masks" in path]
+
+
+def test_an_image_archive_without_a_pin_fails() -> None:
+    with pytest.raises(expected_exception=ValueError, match="missing.zip"):
+        select_image_archives(
+            published_files=PUBLISHED, image_archives=["images.zip", "missing.zip"]
+        )

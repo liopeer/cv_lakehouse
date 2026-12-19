@@ -27,13 +27,14 @@ from lakehouse_cv.contract.manifests import (
 from lakehouse_cv.contract.media_tables import MEDIA_TABLES, media_images_file
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
-from lakehouse_cv.sources.source_registry import IMAGE_SOURCES
+from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.image_bytes import MEDIA_BYTES_VERSION
 from lakehouse_cv.transforms.image_files import (
     hash_pinned_images,
     list_bronze_images,
     memo_dir,
     merge_media_images,
+    select_image_archives,
     write_image_files_build,
 )
 from lakehouse_cv.transforms.layer_builds import (
@@ -73,8 +74,9 @@ def build_image_files_asset(image_source: str) -> dg.AssetsDefinition:
         kinds={"media", "parquet"},
         code_version=code_version,
         description=(
-            f"Every image file of bronze {image_source}, with its size and sha256, and "
-            "the facts of each distinct image. A run reads only a new file."
+            f"Every image file in the image archives of bronze {image_source}, with "
+            "its size and sha256, and the facts of each distinct image. A run reads "
+            "only a new file."
         ),
         metadata=_select_tables(["image_files", "images"]),
     )
@@ -86,10 +88,13 @@ def build_image_files_asset(image_source: str) -> dg.AssetsDefinition:
         )
         copy_dir = lake.store.resolve(bronze.path)
         media_dir = lake.paths.media_dir("image_files") / image_source
+        image_archives = select_image_archives(
+            published_files=bronze.published_files,
+            image_archives=SOURCE_BY_NAME[image_source].image_archives,
+        )
         pins = hashlib.sha256(
             "\n".join(
-                published_file.model_dump_json()
-                for published_file in bronze.published_files
+                published_file.model_dump_json() for published_file in image_archives
             ).encode("utf-8")
         ).hexdigest()
         build_id = derive_build_id([code_version, pins])
@@ -97,9 +102,12 @@ def build_image_files_asset(image_source: str) -> dg.AssetsDefinition:
         memos = []
         num_read = 0
         # Every run lists the files again, so a copy that changed fails here.
-        for pinned in list_bronze_images(
-            copy_dir=copy_dir, published_files=bronze.published_files
-        ):
+        listing = list_bronze_images(copy_dir=copy_dir, published_files=image_archives)
+        context.log.info(
+            f"Listed {sum(len(pinned.files) for pinned in listing):,} image files "
+            f"in {len(listing)} archives of {image_source}."
+        )
+        for pinned in listing:
             memo = memo_dir(media_dir=media_dir, owner=pinned.owner)
             memos.append(memo)
             with lake.disk_lease.hold(

@@ -75,6 +75,19 @@ class PinnedImages:
     files: tuple[ListedFile, ...]
 
 
+def select_image_archives(
+    *, published_files: Sequence[PublishedFile], image_archives: Sequence[str]
+) -> list[PublishedFile]:
+    """Pick the pinned files that hold the images. A path without a pin fails."""
+    pinned_by_path = {
+        published_file.path: published_file for published_file in published_files
+    }
+    unpinned = [path for path in image_archives if path not in pinned_by_path]
+    if unpinned:
+        raise ValueError(f"The bronze manifest pins no {', '.join(unpinned)}.")
+    return [pinned_by_path[path] for path in image_archives]
+
+
 def list_bronze_images(
     *, copy_dir: UPath, published_files: Sequence[PublishedFile]
 ) -> list[PinnedImages]:
@@ -180,7 +193,8 @@ def hash_pinned_images(
 
 
 def _read_file(*, copy_dir: UPath, file: ListedFile) -> ImageFacts:
-    data = (copy_dir / file.file_name).read_bytes()
+    # One GET on S3. `read_bytes` asks for the size first, a second request per file.
+    data = cast("bytes", copy_dir.fs.cat_file((copy_dir / file.file_name).path))
     if len(data) != file.size:
         raise ValueError(
             f"{file.file_name} has {len(data)} bytes, and the listing said {file.size}."
