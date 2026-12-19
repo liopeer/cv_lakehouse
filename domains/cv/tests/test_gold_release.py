@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Freeze the val and test rows of the gold groups, and read them back through the API."""
+"""Freeze the val and test rows of the gold groups, and read them back by the API."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -115,9 +115,10 @@ def test_a_change_to_an_eval_row_gives_the_next_release(
     second = _release(gold_lake)
 
     assert second.release == 2
-    assert second.rows_fingerprint != read_release_manifest(
-        paths=gold_lake.paths, release=1
-    ).rows_fingerprint
+    assert (
+        second.rows_fingerprint
+        != read_release_manifest(paths=gold_lake.paths, release=1).rows_fingerprint
+    )
 
 
 def test_a_staging_directory_with_a_manifest_is_no_release(

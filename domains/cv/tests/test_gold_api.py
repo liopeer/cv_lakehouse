@@ -266,9 +266,7 @@ def test_a_box_comes_in_the_shard_of_its_image(client: TestClient) -> None:
         }
         box_ids = {
             row["box_id"]
-            for row in _rows(
-                client=client, path="/v1/boxes", shard=shard, num_shards=3
-            )
+            for row in _rows(client=client, path="/v1/boxes", shard=shard, num_shards=3)
         }
         assert all(box_image[box_id] in keys for box_id in box_ids)
         seen |= box_ids

@@ -133,8 +133,12 @@ def _select_group_files(
             files.append(
                 _GroupFiles(
                     group=released.group,
-                    images=str(gold_group_table_file(build_dir=directory, table="images")),
-                    boxes=str(gold_group_table_file(build_dir=directory, table="boxes")),
+                    images=str(
+                        gold_group_table_file(build_dir=directory, table="images")
+                    ),
+                    boxes=str(
+                        gold_group_table_file(build_dir=directory, table="boxes")
+                    ),
                     train_only=False,
                 )
             )
@@ -161,8 +165,8 @@ def _build_sources(
             f"select *, cast($group_{index} as varchar) as gold_group "
             f"from read_parquet($boxes_{index})"
             + (
-                f" where image_key in (select image_key from read_parquet($images_{index})"
-                f" {train})"
+                " where image_key in (select image_key from "
+                f"read_parquet($images_{index}) {train})"
                 if group_files.train_only
                 else ""
             )
@@ -179,7 +183,8 @@ def _build_image_conditions(
         parameters["roles"] = [role.value for role in selection.role]
     if selection.source:
         conditions.append(
-            "list_has_any(list_transform(i.source_roles, lambda s: s.dataset), $sources)"
+            "list_has_any("
+            "list_transform(i.source_roles, lambda s: s.dataset), $sources)"
         )
         parameters["sources"] = list(selection.source)
     if with_licence and selection.commercial_use is not None:
@@ -235,7 +240,9 @@ def read_gold_page(
     if table in (GoldTable.EMBEDDINGS, GoldTable.CROP_EMBEDDINGS):
         vectors = find_media_vectors(
             paths=paths,
-            name=IMAGE_VECTORS_NAME if table == GoldTable.EMBEDDINGS else CROP_VECTORS_NAME,
+            name=IMAGE_VECTORS_NAME
+            if table == GoldTable.EMBEDDINGS
+            else CROP_VECTORS_NAME,
         )
         if vectors is None:
             return GoldPage(rows=schema.empty_table(), next_after=None)
@@ -281,7 +288,9 @@ def read_gold_page(
                 parameters["after"] = row_filter.after
             columns = (
                 ", ".join(
-                    f"{class_sql} as class_name" if name == "class_name" else f"g.{name}"
+                    f"{class_sql} as class_name"
+                    if name == "class_name"
+                    else f"g.{name}"
                     for name in GROUP_BOX_SCHEMA.names
                 )
                 if table == GoldTable.BOXES
@@ -345,12 +354,18 @@ def _render_class_maps(class_maps: Mapping[str, Mapping[str, str]]) -> pa.Table:
     return pa.Table.from_pylist(
         mapping=rows,
         schema=pa.schema(
-            [("gold_group", pa.string()), ("class_name", pa.string()), ("target", pa.string())]
+            [
+                ("gold_group", pa.string()),
+                ("class_name", pa.string()),
+                ("target", pa.string()),
+            ]
         ),
     )
 
 
-def map_classes_to_nearest(*, tree: ClassTree, targets: Sequence[str]) -> dict[str, str]:
+def map_classes_to_nearest(
+    *, tree: ClassTree, targets: Sequence[str]
+) -> dict[str, str]:
     """Map each class to the nearest of `targets` up its is_a chain, itself included."""
     mapping = {}
     for name in sorted(tree.names):

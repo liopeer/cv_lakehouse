@@ -62,7 +62,9 @@ def build_eval_release_asset() -> dg.AssetsDefinition:
         if unknown:
             raise dg.Failure(description=f"No such gold group: {sorted(unknown)}")
         selected = [
-            group for group in PixelGroup if config.groups is None or group in config.groups
+            group
+            for group in PixelGroup
+            if config.groups is None or group in config.groups
         ]
         try:
             manifest = write_eval_release(
@@ -82,7 +84,9 @@ def build_eval_release_asset() -> dg.AssetsDefinition:
         yield dg.MaterializeResult(
             metadata={
                 "release": manifest.release,
-                "groups": {group.group: group.gold_build_id for group in manifest.groups},
+                "groups": {
+                    group.group: group.gold_build_id for group in manifest.groups
+                },
                 "rows_fingerprint": manifest.rows_fingerprint or "",
                 "num_files": len(manifest.files),
             }

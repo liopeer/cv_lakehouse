@@ -5,7 +5,6 @@
 """Fold the event files of the curators in silver, on the fixture lake."""
 
 import dataclasses
-from datetime import UTC, datetime
 from pathlib import Path
 
 import dagster as dg
@@ -30,7 +29,6 @@ from lakehouse_cv.defs import corrections as corrections_defs
 from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs.corrections import build_corrections_asset
 from lakehouse_cv.defs.resources import CvLakeResource
-from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
 from lakehouse_cv.transforms.correction_overlay import (
     BoxEvent,
     Correction,

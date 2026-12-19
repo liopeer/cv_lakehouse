@@ -186,7 +186,9 @@ def create_app(store: LakeStore) -> FastAPI:
         vectors = find_media_vectors(paths=paths, name=IMAGE_VECTORS_NAME)
         return ServedGold(
             groups=[catalog[group] for group in sorted(catalog)],
-            embedding_model=None if vectors is None else vectors.manifest.embedding_model,
+            embedding_model=None
+            if vectors is None
+            else vectors.manifest.embedding_model,
             embedding_version=(
                 None if vectors is None else vectors.manifest.embedding_version
             ),

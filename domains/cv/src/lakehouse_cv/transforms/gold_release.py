@@ -115,7 +115,9 @@ def read_gold_group_build(
     *, paths: CvLakePaths, group: str, build_id: str
 ) -> GoldGroupManifest:
     manifest = read_whole_build(
-        layer_dir=paths.gold_group_dir(group), build_id=build_id, model=GoldGroupManifest
+        layer_dir=paths.gold_group_dir(group),
+        build_id=build_id,
+        model=GoldGroupManifest,
     )
     if manifest is None:
         raise FileNotFoundError(

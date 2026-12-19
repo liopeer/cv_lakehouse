@@ -151,7 +151,7 @@ def materialize_gold_inputs(*, lake: CvLakeResource, scratch_dir: Path) -> None:
     rules_csv.write_text(
         "dataset,class_name,status,reason\n"
         + "".join(
-            f"{name},*,{'partial' if name in FEDERATED_SETS else 'exhaustive'},a reason\n"
+            f"{name},*,{'partial' if name in FEDERATED_SETS else 'exhaustive'},reason\n"
             for name in SOURCE_BY_NAME
         )
     )
