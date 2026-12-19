@@ -20,7 +20,10 @@ import yaml
 from pydantic import BaseModel
 from upath import UPath
 
-from lakehouse_cv.contract.deployment_settings import canonical_json, canonical_sha256
+from lakehouse_cv.contract.deployment_settings import (
+    dump_canonical_json,
+    hash_canonical_content,
+)
 from lakehouse_cv.contract.manifests import (
     SETTINGS_MANIFEST,
     SettingsManifest,
@@ -57,7 +60,7 @@ class SettingsFile[T: BaseModel]:
 
     @property
     def canonical_sha256(self) -> str:
-        return canonical_sha256(self.settings)
+        return hash_canonical_content(self.settings)
 
 
 @dataclass(frozen=True)
@@ -91,7 +94,7 @@ def pin_settings[T: BaseModel](
         return SettingsBuild(manifest=whole, settings=source.settings, is_reused=True)
     settings_path = build_dir(layer_dir=layer_dir, build_id=build_id) / SETTINGS_JSON
     settings_path.parent.mkdir(parents=True, exist_ok=True)
-    settings_path.write_bytes(canonical_json(source.settings))
+    settings_path.write_bytes(dump_canonical_json(source.settings))
     manifest = SettingsManifest(
         build_id=build_id,
         code_version=code_version,
@@ -116,10 +119,12 @@ def read_settings_build[T: BaseModel](
             "Materialize the settings asset again."
         )
     path = build_dir(layer_dir=layer_dir, build_id=build_id) / SETTINGS_JSON
-    settings = model.model_validate_json(path.read_bytes())
-    found = canonical_sha256(settings)
+    # The stored bytes are verified, not the model dumped again. A new default in the
+    # code then still reads an old build.
+    content = path.read_bytes()
+    found = hashlib.sha256(content).hexdigest()
     if found != build_id:
         raise ValueError(
             f"{path} holds the content {found}, and its build id is {build_id}."
         )
-    return settings
+    return model.model_validate_json(content)
