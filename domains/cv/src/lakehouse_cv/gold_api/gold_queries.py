@@ -142,8 +142,9 @@ def read_gold_page(
         conditions.append("list_contains($class_names, g.class_name)")
         parameters["class_names"] = row_filter.class_name
     where = f"where {' and '.join(conditions)}" if conditions else ""
+    # By name, as a release before the synsets also holds `class_id`.
     selected = (
-        "g.*"
+        ", ".join(f"g.{name}" for name in layout.schema.names)
         if not layout.reads_vectors
         else ", ".join(
             [f"g.{layout.key}", *([layout.match_sql] if layout.match_sql else [])]
@@ -151,7 +152,7 @@ def read_gold_page(
     )
     query = f"""
     select {selected}
-    from read_parquet($gold) g
+    from read_parquet($gold, union_by_name = true) g
     {where}
     order by g.{layout.key}
     limit $limit
@@ -215,7 +216,7 @@ def count_gold_images(
     parameters: dict[str, object] = {"gold": gold_files}
     conditions = _build_selection_conditions(selection=selection, parameters=parameters)
     where = f"where {' and '.join(conditions)}" if conditions else ""
-    query = f"select count(*) from read_parquet($gold) g {where}"
+    query = f"select count(*) from read_parquet($gold, union_by_name = true) g {where}"
     with store.duckdb() as connection:
         row = connection.execute(query=query, parameters=parameters).fetchone()
     return 0 if row is None else row[0]

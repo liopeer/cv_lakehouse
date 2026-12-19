@@ -18,8 +18,12 @@ from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from lakehouse_core.lake_store import LakeStore
-from lakehouse_cv.contract.class_registry import CanonicalClass
-from lakehouse_cv.contract.manifests import GoldDataset, GoldManifest, ReleaseManifest
+from lakehouse_cv.contract.manifests import (
+    GoldClass,
+    GoldDataset,
+    GoldManifest,
+    ReleaseManifest,
+)
 from lakehouse_cv.gold_api.arrow_responses import build_rows_response
 from lakehouse_cv.gold_api.gold_queries import (
     GoldTable,
@@ -157,11 +161,9 @@ def create_app(store: LakeStore) -> FastAPI:
         return read_release(release)
 
     @app.get("/v1/classes")
-    def list_classes() -> list[dict[str, int | str]]:
-        return [
-            {"class_id": member.value, "class_name": member.class_name}
-            for member in CanonicalClass
-        ]
+    def list_classes() -> list[GoldClass]:
+        manifest = read_gold_manifest(paths)
+        return [] if manifest is None else manifest.target_classes
 
     @app.get("/v1/images")
     def list_images(

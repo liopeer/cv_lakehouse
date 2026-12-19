@@ -290,16 +290,11 @@ def test_a_cycle_needs_one_relation() -> None:
     assert not any("cycle" in problem for problem in problems), problems
 
 
-def test_the_decisions_map_every_category_of_each_source() -> None:
+def test_the_decisions_map_the_categories_of_known_sources() -> None:
     decisions = ClassDecisions.read_csv_files(CONFIG_CSV_DIR)
-    mapped = {
-        (row["dataset"], row["source_class"]) for row in decisions.source_class_map
-    }
-    for name, source in SOURCE_BY_NAME.items():
-        if name == "lvis":
-            continue
-        for source_class in source.spec.category_map:
-            assert (name, source_class.lower()) in mapped
+    datasets = {row["dataset"] for row in decisions.source_class_map}
+    # LVIS names its synsets in bronze, so no decision maps it.
+    assert datasets == set(SOURCE_BY_NAME) - {"lvis"}
 
 
 def test_every_decided_class_is_named_like_a_synset() -> None:

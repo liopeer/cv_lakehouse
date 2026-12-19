@@ -5,14 +5,14 @@
 """Build gold from the current silver build of each dataset.
 
 Gold is the union of the silver datasets, with the role columns, and without the
-flagged boxes. It holds the boxes of the target classes, and the images that hold one.
-Nothing else: a build reads no earlier gold, so a rebuild from the same silver gives the
-same rows.
+flagged boxes. It holds the boxes whose synset has a target class above it by is_a, with
+that target as their class, and the images that hold one. Nothing else: a build reads no
+earlier gold, so a rebuild from the same silver and classes gives the same rows.
 
 A build never touches the build a reader has open. It writes a new directory, then
 replaces the manifest that points at it, then removes the builds nothing points at. The
-id of a build digests the code version and the silver builds, so a run on the same
-silver writes nothing.
+id of a build digests the code version, the classes and the silver builds, so a run on
+the same inputs writes nothing.
 """
 
 from __future__ import annotations
@@ -34,12 +34,12 @@ from lakehouse_cv.contract.gold_tables import (
     FLAG_COLUMNS,
     GOLD_BOX_SCHEMA,
     GOLD_IMAGE_SCHEMA,
-    TARGET_CLASS_NAMES,
     gold_boxes_file,
     gold_images_file,
 )
 from lakehouse_cv.contract.manifests import (
     GOLD_MANIFEST,
+    GoldClass,
     GoldDataset,
     GoldManifest,
     GoldSplit,
@@ -58,15 +58,29 @@ from lakehouse_cv.transforms.layer_builds import (
     silver_build_dir,
 )
 
+# The table of each silver synset and its target, which a build registers.
+CLASS_TARGETS_VIEW = "class_targets"
+
+_FLAGGED = " or ".join(f"coalesce(b.{name}, false)" for name in FLAG_COLUMNS)
+
 _BOX_ROWS = f"""
 select
     {IMAGE_ID_SQL} as image_id,
     cast($role as varchar) as role,
     cast($commercial_use as boolean) as commercial_use,
-    *
-from read_parquet($silver_boxes)
-where list_contains($class_names, class_name)
-  and not ({" or ".join(f"coalesce({name}, false)" for name in FLAG_COLUMNS)})
+    b.* exclude (class_name),
+    t.target as class_name
+from read_parquet($silver_boxes) b
+join {CLASS_TARGETS_VIEW} t on t.class_name = b.class_name
+where not ({_FLAGGED})
+"""
+
+_BOX_COUNTS = f"""
+select t.target, b.class_name, count(*)
+from read_parquet($silver_boxes) b
+join {CLASS_TARGETS_VIEW} t on t.class_name = b.class_name
+where not ({_FLAGGED})
+group by all
 """
 
 _IMAGE_ROWS = f"""
@@ -88,6 +102,8 @@ class GoldBuild:
     # None for a build that an earlier run wrote.
     num_images: int | None
     num_boxes: int | None
+    # The boxes of each target, by their silver synset. Empty for an earlier build.
+    box_counts: Mapping[str, Mapping[str, int]]
 
 
 def read_gold_manifest(paths: CvLakePaths) -> GoldManifest | None:
@@ -103,13 +119,17 @@ def build_gold(
     paths: CvLakePaths,
     specs: Sequence[DatasetSpec],
     silver_build_ids: Mapping[str, str],
+    class_targets: Mapping[str, str],
+    classes_build_id: str,
+    target_classes: Sequence[GoldClass],
     code_version: str,
     built_at: datetime,
 ) -> GoldBuild:
     """Join the given silver build of every dataset in `specs`.
 
-    A dataset with no silver build fails the build. Gold holds its declared inputs, not
-    what happens to be on disk.
+    `class_targets` maps a silver synset onto its target. A box of a synset that it
+    omits is not in gold. A dataset with no silver build fails the build. Gold holds its
+    declared inputs, not what happens to be on disk.
     """
     if not specs:
         raise ValueError("Gold needs at least one dataset.")
@@ -119,6 +139,7 @@ def build_gold(
     build_id = derive_build_id(
         [
             code_version,
+            f"classes/{classes_build_id}",
             *(f"{spec.name}/{silver_build_ids[spec.name]}" for spec in specs),
         ]
     )
@@ -127,12 +148,22 @@ def build_gold(
         manifest_path=manifest_path, build_id=build_id, model=GoldManifest
     )
     if whole is not None:
-        return GoldBuild(manifest=whole, num_images=None, num_boxes=None)
+        return GoldBuild(manifest=whole, num_images=None, num_boxes=None, box_counts={})
     gold_dir = paths.gold_build_dir(build_id)
 
     datasets: list[GoldDataset] = []
     num_images = num_boxes = 0
+    box_counts: dict[str, dict[str, int]] = {}
     with store.duckdb() as connection:
+        connection.register(
+            view_name=CLASS_TARGETS_VIEW,
+            python_object=pa.table(
+                {
+                    "class_name": pa.array(list(class_targets), type=pa.string()),
+                    "target": pa.array(list(class_targets.values()), type=pa.string()),
+                }
+            ),
+        )
         for spec in specs:
             silver = read_silver_build(
                 paths=paths, name=spec.name, build_id=silver_build_ids[spec.name]
@@ -149,7 +180,6 @@ def build_gold(
                 constants: dict[str, object] = {
                     "role": gold_split.role.value,
                     "commercial_use": silver.commercial_use,
-                    "class_names": sorted(TARGET_CLASS_NAMES),
                     "silver_boxes": str(boxes_file(build_dir=silver_dir, split=split)),
                 }
                 num_images += _write_rows(
@@ -177,6 +207,12 @@ def build_gold(
                         build_dir=gold_dir, dataset=spec.name, split=split
                     ),
                 )
+                for target, class_name, count in connection.execute(
+                    query=_BOX_COUNTS,
+                    parameters={"silver_boxes": constants["silver_boxes"]},
+                ).fetchall():
+                    counts = box_counts.setdefault(target, {})
+                    counts[class_name] = counts.get(class_name, 0) + count
             datasets.append(
                 GoldDataset(
                     dataset=spec.name,
@@ -194,9 +230,16 @@ def build_gold(
         built_at=built_at,
         code_version=code_version,
         datasets=datasets,
+        classes_build_id=classes_build_id,
+        target_classes=list(target_classes),
     )
     publish_build(manifest_path=manifest_path, manifest=manifest)
-    return GoldBuild(manifest=manifest, num_images=num_images, num_boxes=num_boxes)
+    return GoldBuild(
+        manifest=manifest,
+        num_images=num_images,
+        num_boxes=num_boxes,
+        box_counts=box_counts,
+    )
 
 
 def _write_rows(

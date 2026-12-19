@@ -97,8 +97,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={"person": "person", "face": "face"},
-    default_class="other",
     notes=(
         "Face and hand boxes for the persons of COCO. Silver reads the images in "
         "bronze/coco.\n\n"
