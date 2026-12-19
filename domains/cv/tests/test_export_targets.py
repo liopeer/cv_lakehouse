@@ -104,6 +104,12 @@ def test_an_unknown_synset_fails() -> None:
         ({"organism.n.01": ABSENT}, {"person": ABSENT}, set()),
         ({"organism.n.01": EXHAUSTIVE}, {"person": PARTIAL}, set()),
         ({"entity.n.01": ABSENT}, {"person": ABSENT, "head": ABSENT}, set()),
+        # Any absent ancestor wins over a nearer exhaustive one.
+        (
+            {"organism.n.01": EXHAUSTIVE, "entity.n.01": ABSENT},
+            {"person": ABSENT, "head": ABSENT},
+            set(),
+        ),
         # part_of lifts nothing.
         ({"face.n.01": EXHAUSTIVE}, {}, set()),
     ],
