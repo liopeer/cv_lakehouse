@@ -119,6 +119,12 @@ SPEC = DatasetSpec(
 class CocoSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
+    image_archives = (
+        "train2017.zip",
+        "val2017.zip",
+        "test2017.zip",
+        "unlabeled2017.zip",
+    )
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)
