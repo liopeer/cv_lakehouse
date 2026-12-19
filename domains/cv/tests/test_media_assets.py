@@ -19,8 +19,10 @@ from upath import UPath
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.manifests import MEDIA_MANIFEST, MediaManifest, build_dir
 from lakehouse_cv.contract.media_tables import (
+    NEAR_DUPLICATE_SCHEMA,
     image_files_file,
     media_images_file,
+    near_duplicates_file,
     vectors_file,
 )
 from lakehouse_cv.defs import media_embeddings, silver_embeddings
@@ -29,6 +31,7 @@ from lakehouse_cv.defs.media_embeddings import (
     build_crop_embeddings_asset,
     build_image_embeddings_asset,
 )
+from lakehouse_cv.defs.near_duplicates import build_near_duplicates_asset
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.silver import build_silver_asset
 from lakehouse_cv.sources.source_registry import IMAGE_SOURCES
@@ -172,3 +175,18 @@ def test_the_media_vectors_cover_every_image_and_every_crop(
     }
     assert seeded["media/image_embeddings"] > 0
     assert seeded["media/crop_embeddings"] > 0
+
+
+def test_the_near_duplicates_build_without_vectors(
+    lake: CvLakeResource, bronze_sources: dict[str, UPath]
+) -> None:
+    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_media_images(lake)
+
+    materialize_assets(lake=lake, assets=[build_near_duplicates_asset()])
+
+    pairs = pq.read_table(
+        near_duplicates_file(read_media_build_dir(lake=lake, name="near_duplicates"))
+    )
+    assert pairs.schema == NEAR_DUPLICATE_SCHEMA
+    assert pairs.column("cosine").null_count == pairs.num_rows
