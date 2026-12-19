@@ -8,33 +8,27 @@ A vector depends on the pixels, the crop and the model, and on nothing else. Bro
 pins the pixels, and a crop embedding row holds its crop. So the cache of one model
 holds a vector for each key, and a build of any silver reads it.
 
-A run embeds each row that the cache lacks into parts of the cache, one closed file at
-a time. A run that stops keeps every closed part. The target is written last, one range
-of ids at a time, so a split of any size fits in memory. The cache never shrinks.
+A run embeds each row that the cache lacks into parts of the cache, and then writes
+the target from the cache. `vector_cache` holds both steps.
 """
 
 from __future__ import annotations
 
-import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import duckdb
 import numpy as np
 import pyarrow as pa
-import pyarrow.parquet as pq
 from numpy.typing import NDArray
 from upath import UPath
 
-from lakehouse_core.lake_files import replace_file
 from lakehouse_core.lake_store import LakeStore
-from lakehouse_core.parquet_files import open_parquet_writer, read_parquet_schema
 from lakehouse_cv.contract.box_identity import IMAGE_ID_SQL
 from lakehouse_cv.contract.silver_tables import (
     CROP_EMBEDDING_SCHEMA,
     EMBEDDING_COLUMN,
     EMBEDDING_MODEL_METADATA_KEY,
-    EMBEDDING_ROWS_PER_ROW_GROUP,
     EMBEDDING_SCHEMA,
     EMBEDDING_VERSION_METADATA_KEY,
     boxes_file,
@@ -49,17 +43,19 @@ from lakehouse_cv.transforms.embeddings import (
     Embedder,
 )
 from lakehouse_cv.transforms.progress_log import ProgressLog
+from lakehouse_cv.transforms.vector_cache import (
+    PartWriter,
+    VectorFormat,
+    build_vector_batch,
+    count_rows,
+    list_vector_files,
+    remove_unusable_parts,
+    write_sorted_vectors,
+)
 
 # Bump this when a vector changes under the same model name, such as with new weights
 # or a new crop. Every vector is then embedded again.
 EMBEDDING_VERSION = "1"
-# A closed part holds at most this many new vectors, which is 128 MB.
-ROWS_PER_PART = 65_536
-# The target is written in ranges of ids of about this many rows, which is 128 MB.
-ROWS_PER_RANGE = 65_536
-
-_PART_SUFFIX = ".parquet"
-_NEXT_SUFFIX = ".next"
 
 
 @dataclass(frozen=True)
@@ -190,7 +186,8 @@ def write_vectors(
     log: Callable[[str], None],
 ) -> VectorCount:
     """Write the embedding file of one split, and embed only a row with no vector."""
-    _remove_unusable_parts(table=table, cache_dir=files.cache_dir)
+    vector_format = describe_vector_format(table)
+    remove_unusable_parts(vector_format=vector_format, cache_dir=files.cache_dir)
     label = f"{files.target.stem} {table.label}"
     with store.duckdb() as connection:
         select_wanted_rows(connection=connection, table=table, rows=files.rows)
@@ -198,7 +195,7 @@ def write_vectors(
             connection=connection,
             embedder=embedder,
             table=table,
-            pool=list_vector_files(table=table, cache_dir=files.cache_dir),
+            vector_format=vector_format,
             cache_dir=files.cache_dir,
             locate_image=locate_image,
             progress_label=f"{label} to embed",
@@ -206,8 +203,10 @@ def write_vectors(
         )
         written = write_sorted_vectors(
             connection=connection,
-            table=table,
-            pool=list_vector_files(table=table, cache_dir=files.cache_dir),
+            vector_format=vector_format,
+            pool=list_vector_files(
+                vector_format=vector_format, cache_dir=files.cache_dir
+            ),
             target=files.target,
             progress_label=f"{label} to write",
             log=log,
@@ -215,28 +214,16 @@ def write_vectors(
     return VectorCount(written=written, embedded=embedded)
 
 
-def holds_vectors_of_this_model(*, table: VectorTable, path: UPath) -> bool:
-    """Tell an embedding file whose footer names the model of this code."""
-    try:
-        schema = read_parquet_schema(path)
-    except (OSError, pa.ArrowInvalid):
-        return False
-    metadata = schema.metadata or {}
-    footer = {key: metadata.get(key) for key in _build_footer()}
-    return footer == _build_footer() and schema.remove_metadata().equals(table.schema)
-
-
-def open_vector_writer(*, table: VectorTable, path: UPath) -> pq.ParquetWriter:
-    return open_parquet_writer(
-        path=path, schema=table.schema.with_metadata(_build_footer())
+def describe_vector_format(table: VectorTable) -> VectorFormat:
+    return VectorFormat(
+        schema=table.schema,
+        key=table.key,
+        match_columns=table.match_columns,
+        footer={
+            EMBEDDING_MODEL_METADATA_KEY: EMBEDDING_MODEL.encode(),
+            EMBEDDING_VERSION_METADATA_KEY: EMBEDDING_VERSION.encode(),
+        },
     )
-
-
-def _build_footer() -> dict[bytes, bytes]:
-    return {
-        EMBEDDING_MODEL_METADATA_KEY: EMBEDDING_MODEL.encode(),
-        EMBEDDING_VERSION_METADATA_KEY: EMBEDDING_VERSION.encode(),
-    }
 
 
 def select_wanted_rows(
@@ -256,12 +243,13 @@ def _embed_missing_rows(
     connection: duckdb.DuckDBPyConnection,
     embedder: Embedder,
     table: VectorTable,
-    pool: Sequence[UPath],
+    vector_format: VectorFormat,
     cache_dir: UPath,
     locate_image: Callable[[str], str],
     progress_label: str,
     log: Callable[[str], None],
 ) -> int:
+    pool = list_vector_files(vector_format=vector_format, cache_dir=cache_dir)
     match = ", ".join(table.match_columns)
     if pool:
         connection.execute(
@@ -274,9 +262,9 @@ def _embed_missing_rows(
         )
     else:
         connection.execute("create temp view missing as select * from wanted")
-    total = _count_rows(connection=connection, table_name="missing")
+    total = count_rows(connection=connection, table_name="missing")
     progress = ProgressLog(log=log, label=progress_label, total=total)
-    writer = _PartWriter(table=table, cache_dir=cache_dir)
+    writer = PartWriter(vector_format=vector_format, cache_dir=cache_dir)
     try:
         # In the order of the id, so that every part covers one narrow range of ids.
         for rows in connection.execute(
@@ -284,7 +272,7 @@ def _embed_missing_rows(
         ).to_arrow_reader(ITEMS_PER_REQUEST):
             writer.add(
                 build_vector_batch(
-                    table=table,
+                    vector_format=vector_format,
                     rows=rows,
                     vectors=table.embed(embedder, rows, locate_image),
                 )
@@ -295,179 +283,3 @@ def _embed_missing_rows(
         writer.close()
     progress.finish()
     return total
-
-
-def write_sorted_vectors(
-    *,
-    connection: duckdb.DuckDBPyConnection,
-    table: VectorTable,
-    pool: Sequence[UPath],
-    target: UPath,
-    progress_label: str,
-    log: Callable[[str], None],
-) -> int:
-    """Write a vector for every row of `wanted` to the target, sorted by the id.
-
-    Every file of the pool is sorted by the id, or holds one range of the ids, so a
-    range reads only a few row groups. Return the row count.
-    """
-    total = _count_rows(connection=connection, table_name="wanted")
-    progress = ProgressLog(log=log, label=progress_label, total=total)
-    following = target.with_name(target.name + _NEXT_SUFFIX)
-    written = 0
-    with open_vector_writer(table=table, path=following) as writer:
-        for lower, upper in split_key_ranges(total) if pool and total else ():
-            rows = _read_vector_range(
-                connection=connection,
-                table=table,
-                pool=pool,
-                lower=lower,
-                upper=upper,
-            )
-            writer.write_table(rows, row_group_size=EMBEDDING_ROWS_PER_ROW_GROUP)
-            written += rows.num_rows
-            progress.advance(rows.num_rows)
-    if written != total:
-        following.unlink()
-        raise ValueError(
-            f"{target}: {total - written} of {total} rows have no vector to write."
-        )
-    replace_file(source=following, target=target)
-    progress.finish()
-    return written
-
-
-def _read_vector_range(
-    *,
-    connection: duckdb.DuckDBPyConnection,
-    table: VectorTable,
-    pool: Sequence[UPath],
-    lower: str | None,
-    upper: str | None,
-) -> pa.Table:
-    parameters: dict[str, object] = {"pool": [str(path) for path in pool]}
-    conditions: list[str] = []
-    for alias in ("w", "v"):
-        if lower is not None:
-            conditions.append(f"{alias}.{table.key} >= $lower")
-        if upper is not None:
-            conditions.append(f"{alias}.{table.key} < $upper")
-    if lower is not None:
-        parameters["lower"] = lower
-    if upper is not None:
-        parameters["upper"] = upper
-    where = f"where {' and '.join(conditions)}" if conditions else ""
-    columns = ", ".join(f"w.{name}" for name in table.row_columns)
-    # Two runs that embed at the same time can both cache a vector. Both copies are
-    # equal, so either one serves.
-    query = f"""
-    select {columns}, v.{EMBEDDING_COLUMN}
-    from wanted w
-    join read_parquet($pool) v using ({", ".join(table.match_columns)})
-    {where}
-    qualify row_number() over (partition by w.{table.key}) = 1
-    order by w.{table.key}
-    """
-    return (
-        connection.execute(query=query, parameters=parameters)
-        .to_arrow_table()
-        .cast(table.schema)
-    )
-
-
-def split_key_ranges(row_count: int) -> list[tuple[str | None, str | None]]:
-    """Split the ids into ranges of about `ROWS_PER_RANGE` rows, by the leading digits.
-
-    An id is an MD5 written as a UUID, so its hex digits spread evenly. The first and
-    the last range are open, so every string is in exactly one range.
-    """
-    digits = 1
-    while 16**digits * ROWS_PER_RANGE < row_count:
-        digits += 1
-    bounds: list[str | None] = [f"{i:0{digits}x}" for i in range(1, 16**digits)]
-    return list(zip([None, *bounds], [*bounds, None], strict=True))
-
-
-def build_vector_batch(
-    *, table: VectorTable, rows: pa.RecordBatch, vectors: NDArray[np.float32]
-) -> pa.RecordBatch:
-    columns = [
-        rows.column(field.name).cast(field.type)
-        for field in table.schema
-        if field.name != EMBEDDING_COLUMN
-    ]
-    return pa.RecordBatch.from_arrays(
-        arrays=[*columns, _wrap_vectors_as_list_array(vectors)], schema=table.schema
-    )
-
-
-def _wrap_vectors_as_list_array(vectors: NDArray[np.float32]) -> pa.ListArray:
-    """Wrap an (N, 512) array as a list column, with no Python round trip."""
-    count, dimension = vectors.shape
-    offsets = pa.array(np.arange(count + 1, dtype=np.int32) * dimension)
-    return pa.ListArray.from_arrays(
-        offsets=offsets, values=pa.array(vectors.reshape(-1))
-    )
-
-
-def _count_rows(*, connection: duckdb.DuckDBPyConnection, table_name: str) -> int:
-    row = connection.execute(f"select count(*) from {table_name}").fetchone()
-    return 0 if row is None else int(row[0])
-
-
-def list_vector_files(*, table: VectorTable, cache_dir: UPath) -> list[UPath]:
-    """Return the parts of the cache that hold vectors of this model."""
-    if not cache_dir.exists():
-        return []
-    return [
-        path
-        for path in sorted(cache_dir.glob(f"*{_PART_SUFFIX}"))
-        if holds_vectors_of_this_model(table=table, path=path)
-    ]
-
-
-def _remove_unusable_parts(*, table: VectorTable, cache_dir: UPath) -> None:
-    """Remove a part that a stopped run left open, or that holds another model."""
-    if not cache_dir.exists():
-        return
-    for path in cache_dir.iterdir():
-        if not path.name.endswith(_PART_SUFFIX) or not holds_vectors_of_this_model(
-            table=table, path=path
-        ):
-            path.unlink()
-
-
-class _PartWriter:
-    """Write vectors into parts of at most `ROWS_PER_PART` rows.
-
-    A part is written under a temporary name, and gets its own name once it is closed,
-    so every file that ends in `.parquet` is whole.
-    """
-
-    def __init__(self, *, table: VectorTable, cache_dir: UPath) -> None:
-        self._table = table
-        self._cache_dir = cache_dir
-        self._writer: pq.ParquetWriter | None = None
-        self._writing: UPath | None = None
-        self._rows = 0
-
-    def add(self, batch: pa.RecordBatch) -> None:
-        if batch.num_rows == 0:
-            return
-        if self._writer is None:
-            self._writing = self._cache_dir / f"part-{uuid.uuid4().hex}.writing"
-            self._writer = open_vector_writer(table=self._table, path=self._writing)
-        self._writer.write_batch(batch, row_group_size=EMBEDDING_ROWS_PER_ROW_GROUP)
-        self._rows += batch.num_rows
-        if self._rows >= ROWS_PER_PART:
-            self.close()
-
-    def close(self) -> None:
-        if self._writer is None or self._writing is None:
-            return
-        self._writer.close()
-        replace_file(
-            source=self._writing,
-            target=self._writing.with_name(self._writing.stem + _PART_SUFFIX),
-        )
-        self._writer, self._writing, self._rows = None, None, 0
