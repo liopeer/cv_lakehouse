@@ -23,7 +23,7 @@ RELEASE_MANIFEST = "_release.json"
 # The copy of the manifest inside a build directory. A run writes it after every other
 # file of the build, so a build that holds it is whole.
 BUILD_MANIFEST = "_build.json"
-REFERENCE_MANIFEST = "_reference.json"
+CLASSES_MANIFEST = "_classes.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -90,8 +90,8 @@ class BuildManifest(BaseModel):
     build_id: str
 
 
-class ReferenceManifest(BuildManifest):
-    """The reference tables, checked and written from the CSV files in git."""
+class ClassesManifest(BuildManifest):
+    """The class tables, checked and written from the CSV files in git."""
 
     code_version: str
     tables: list[str]

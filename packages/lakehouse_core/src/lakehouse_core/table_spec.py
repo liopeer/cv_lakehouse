@@ -11,10 +11,12 @@ import pyarrow as pa
 
 
 class Layer(StrEnum):
-    REFERENCE = "reference"
     BRONZE = "bronze"
     SILVER = "silver"
     GOLD = "gold"
+    EXPORTS = "exports"
+    CONFIG = "config"
+    MEDIA = "media"
 
 
 @dataclass(frozen=True)
