@@ -4,6 +4,11 @@
 name: "mobileclip_s0"
 backend: "python"
 max_batch_size: 0
+# The client keys each vector by this. Bump it when a change to the decode or resize changes a vector.
+parameters {
+  key: "preprocessing"
+  value: { string_value: "pillow-torchvision-1" }
+}
 parameters {
   key: "batch_size"
   value: { string_value: "64" }
