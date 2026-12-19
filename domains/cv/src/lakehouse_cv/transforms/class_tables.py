@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Self
 
 import pyarrow as pa
+from upath import UPath
 
+from lakehouse_core.parquet_files import read_parquet_table
 from lakehouse_cv.contract.config_tables import (
     CLASS_EDGE_SCHEMA,
     CLASS_SCHEMA,
@@ -29,6 +31,7 @@ from lakehouse_cv.contract.config_tables import (
     ClassOrigin,
     ClassRelation,
     MappedBy,
+    class_table_file,
 )
 from lakehouse_cv.sources.wordnet import NounSynset
 
@@ -55,7 +58,7 @@ class ClassDecisions:
     def read_csv_files(cls, csv_dir: Path) -> Self:
         return cls(
             **{
-                name: _read_csv_rows(path=csv_dir / f"{name}.csv", columns=columns)
+                name: read_csv_rows(path=csv_dir / f"{name}.csv", columns=columns)
                 for name, columns in DECISION_COLUMNS.items()
             }
         )
@@ -69,11 +72,20 @@ class SourceCategories:
     open_images_groups: Sequence[tuple[str, str]]
 
 
+def read_class_tables(build_dir: UPath) -> dict[str, pa.Table]:
+    return {
+        table.name: read_parquet_table(
+            class_table_file(build_dir=build_dir, table=table.name)
+        )
+        for table in CLASS_TABLES
+    }
+
+
 def read_decision_csv_texts(csv_dir: Path) -> list[str]:
     return [(csv_dir / f"{name}.csv").read_text() for name in DECISION_COLUMNS]
 
 
-def _read_csv_rows(*, path: Path, columns: tuple[str, ...]) -> list[CsvRow]:
+def read_csv_rows(*, path: Path, columns: tuple[str, ...]) -> list[CsvRow]:
     with path.open(newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
         if tuple(reader.fieldnames or ()) != columns:
