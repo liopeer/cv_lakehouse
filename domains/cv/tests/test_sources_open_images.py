@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
+import io
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from PIL import Image as PILImage
 from upath import UPath
 
 from lakehouse_cv.contract.coverage_rules import CoverageStatus
-from lakehouse_cv.sources.base import RawCoverage, read_image_sizes, read_raw_images
+from lakehouse_cv.sources.base import RawCoverage, read_image_size, read_image_sizes, read_raw_images
 from lakehouse_cv.sources.open_images import (
     OpenImagesSource,
     build_image_file_name,
@@ -189,3 +190,14 @@ def test_image_sizes_keep_their_order_and_skip_a_missing_file(tmp_path: Path) ->
     paths.insert(1, UPath(tmp_path / "missing.jpg"))
 
     assert read_image_sizes(paths) == [(30, 20), None, (10, 40), (64, 64)]
+
+
+def test_an_image_size_reads_past_a_long_header_on_an_object_store() -> None:
+    path = UPath("memory://bucket/long_header.jpg")
+    buffer = io.BytesIO()
+    PILImage.new(mode="RGB", size=(48, 32)).save(
+        buffer, format="JPEG", icc_profile=b"\0" * 200_000
+    )
+    path.write_bytes(buffer.getvalue())
+
+    assert read_image_size(path) == (48, 32)

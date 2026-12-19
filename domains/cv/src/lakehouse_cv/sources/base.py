@@ -224,9 +224,17 @@ def _read_raw_images_from_labelformat(
         )
 
 
+# An object store reads a file in blocks. A small block fetches the header of an
+# image and not the whole file. Pillow asks for more when a header is longer.
+IMAGE_HEADER_BLOCK_BYTES = 64 * 1024
+
+
 def read_image_size(path: UPath) -> tuple[int, int]:
     """Read the width and the height from the header, without decoding the pixels."""
-    with path.open(mode="rb") as handle, PILImage.open(handle) as image:
+    with (
+        path.fs.open(path.path, mode="rb", block_size=IMAGE_HEADER_BLOCK_BYTES) as handle,
+        PILImage.open(handle) as image,
+    ):
         return image.width, image.height
 
 
