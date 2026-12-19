@@ -186,3 +186,50 @@ def test_an_unknown_group_fails_the_spec_asset(
     spec = settings_dir / "export_specs" / "person_head.yaml"
     spec.write_text(spec.read_text().replace("group: coco", "group: imagenet"))
     assert not _materialize_spec(instance=dagster_instance, lake=settings_lake).success
+
+
+def test_the_sensor_skips_an_invalid_file_and_runs_the_others(
+    dagster_instance: dg.DagsterInstance,
+    settings_lake: CvLakeResource,
+    settings_dir: Path,
+) -> None:
+    (settings_dir / "trust.yaml").write_text("match_iou: 2.0\n")
+    result = _evaluate_sensor(instance=dagster_instance, lake=settings_lake)
+    assert sorted(
+        (request.run_key or "").split(":")[0] for request in result.run_requests or []
+    ) == ["export_specs/person_head", "studio"]
+
+
+def test_the_sensor_runs_nothing_without_the_settings_dir(
+    dagster_instance: dg.DagsterInstance, tmp_path: Path
+) -> None:
+    lake = CvLakeResource(
+        root=str(tmp_path / "lake"),
+        download_workers=2,
+        request_timeout_seconds=5.0,
+        settings_dir=str(tmp_path / "missing"),
+    )
+    result = _evaluate_sensor(instance=dagster_instance, lake=lake)
+    assert not result.run_requests
+    assert not result.dynamic_partitions_requests
+
+
+def test_the_export_specs_dir_is_read_apart_from_the_settings_dir(
+    dagster_instance: dg.DagsterInstance, tmp_path: Path, settings_dir: Path
+) -> None:
+    specs_dir = Path(shutil.move(settings_dir / "export_specs", tmp_path / "specs"))
+    lake = CvLakeResource(
+        root=str(tmp_path / "lake"),
+        download_workers=2,
+        request_timeout_seconds=5.0,
+        settings_dir=str(settings_dir),
+        export_specs_dir=str(specs_dir),
+    )
+    _evaluate_sensor(instance=dagster_instance, lake=lake)
+    assert dagster_instance.get_dynamic_partitions("export_specs") == ["person_head"]
+    assert dg.materialize(
+        assets=[config_settings.config_export_specs],
+        resources={"lake": lake},
+        partition_key="person_head",
+        instance=dagster_instance,
+    ).success

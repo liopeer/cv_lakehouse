@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from lakehouse_cv.contract.deployment_settings import canonical_sha256
+from lakehouse_cv.contract.deployment_settings import hash_canonical_content
 from lakehouse_cv.contract.export_specs import (
     CoveragePolicy,
     ExportSpec,
@@ -134,9 +134,9 @@ def test_the_canonical_content_holds_the_defaults() -> None:
     data = _spec_data()
     explicit = _with(("studio",), False)
     explicit["filters"] = {"commercial_use": False, "min_box_side_px": 0}
-    assert canonical_sha256(ExportSpec.model_validate(data)) == canonical_sha256(
-        ExportSpec.model_validate(explicit)
-    )
-    assert canonical_sha256(ExportSpec.model_validate(data)) != canonical_sha256(
-        ExportSpec.model_validate(_with(("seed",), 8))
-    )
+    assert hash_canonical_content(
+        ExportSpec.model_validate(data)
+    ) == hash_canonical_content(ExportSpec.model_validate(explicit))
+    assert hash_canonical_content(
+        ExportSpec.model_validate(data)
+    ) != hash_canonical_content(ExportSpec.model_validate(_with(("seed",), 8)))
