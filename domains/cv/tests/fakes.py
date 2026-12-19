@@ -53,6 +53,7 @@ class FakeTritonClient(InferenceClient):
         self.output_names: list[list[str]] = []
         # Set this to answer with one embedding too few, which the client must reject.
         self.drop_last = False
+        self.preprocessing: str | None = "pillow-torchvision-1"
 
     def infer(
         self,
@@ -70,6 +71,14 @@ class FakeTritonClient(InferenceClient):
         count = len(next(iter(request.values())))
         return _FakeResult(unit_vectors(count - 1 if self.drop_last else count))
 
+    def get_model_config(self, *, model_name: str, as_json: bool) -> dict[str, Any]:
+        parameters = (
+            {}
+            if self.preprocessing is None
+            else {"preprocessing": {"string_value": self.preprocessing}}
+        )
+        return {"config": {"name": model_name, "parameters": parameters}}
+
 
 def _decode_infer_input(infer_input: grpcclient.InferInput) -> list[Any]:
     """Read a tensor back off the wire, which is what the server sees."""
@@ -86,9 +95,13 @@ def _decode_infer_input(infer_input: grpcclient.InferInput) -> list[Any]:
 class FakeEmbedder(Embedder):
     """Answer like the embedder, and remember what it was asked to embed."""
 
-    def __init__(self) -> None:
+    def __init__(self, preprocessing: str = "pillow-torchvision-1") -> None:
         self.paths: list[str] = []
         self.crops: list[Crop] = []
+        self.preprocessing = preprocessing
+
+    def read_preprocessing(self) -> str:
+        return self.preprocessing
 
     def embed_images(self, paths: Sequence[str]) -> NDArray[np.float32]:
         self.paths.extend(paths)
