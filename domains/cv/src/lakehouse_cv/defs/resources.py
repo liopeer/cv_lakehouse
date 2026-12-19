@@ -18,6 +18,7 @@ STORAGE_OPTIONS_VARIABLE = "CV_LAKEHOUSE_STORAGE_OPTIONS"
 class CvLakeResource(LakeResource):
     triton_url: str | None = None
     studio_export_url: str | None = None
+    media_read_workers: int = 32
 
     @classmethod
     def from_env(cls) -> Self:
@@ -38,6 +39,7 @@ class CvLakeResource(LakeResource):
             duckdb_memory_limit=settings.duckdb_memory_limit,
             triton_url=settings.triton_url,
             studio_export_url=settings.studio_export_url,
+            media_read_workers=settings.media_read_workers,
         )
 
     @property
