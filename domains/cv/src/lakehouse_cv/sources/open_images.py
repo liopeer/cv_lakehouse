@@ -19,7 +19,7 @@ import json
 from argparse import ArgumentParser
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import groupby
+from itertools import batched, groupby
 from operator import itemgetter
 
 import pyarrow as pa
@@ -44,6 +44,7 @@ from lakehouse_cv.sources.base import (
     RawCoverage,
     RawImage,
     read_image_size,
+    read_image_sizes,
 )
 from lakehouse_cv.sources.open_images_files import IMAGE_TARS, OPEN_IMAGES_FILES
 
@@ -118,14 +119,17 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
         """
         image_root = self.image_root(bronze_dir=bronze_dir, split=split)
         verified_labels = read_verified_labels(bronze_dir / HUMAN_LABEL_CSV_NAME[split])
-        for image_id, rows in read_rows_by_image(
-            _annotation_file(bronze_dir=bronze_dir, split=split)
+        for image_id, rows, size in _read_rows_with_sizes(
+            rows_by_image=read_rows_by_image(
+                _annotation_file(bronze_dir=bronze_dir, split=split)
+            ),
+            image_root=image_root,
+            split=split,
         ):
-            file_name = build_image_file_name(split=split, image_id=image_id)
-            path = image_root / file_name
-            if not path.exists():
+            if size is None:
                 continue
-            width, height = read_image_size(path)
+            file_name = build_image_file_name(split=split, image_id=image_id)
+            width, height = size
             boxes = tuple(
                 _build_raw_box(row=row, width=width, height=height) for row in rows
             )
@@ -150,6 +154,27 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
                     ),
                 ),
             )
+
+
+# The rows of this many images are held while their sizes are read.
+_IMAGES_PER_SIZE_BATCH = 2048
+
+
+def _read_rows_with_sizes(
+    *,
+    rows_by_image: Iterable[tuple[str, list[dict[str, str]]]],
+    image_root: UPath,
+    split: str,
+) -> Iterator[tuple[str, list[dict[str, str]], tuple[int, int] | None]]:
+    for batch in batched(rows_by_image, _IMAGES_PER_SIZE_BATCH):
+        sizes = read_image_sizes(
+            [
+                image_root / build_image_file_name(split=split, image_id=image_id)
+                for image_id, _ in batch
+            ]
+        )
+        for (image_id, rows), size in zip(batch, sizes, strict=True):
+            yield image_id, rows, size
 
 
 class OpenImagesObjectDetectionInput(ObjectDetectionInput):

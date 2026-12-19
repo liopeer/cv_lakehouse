@@ -40,13 +40,7 @@ from lakehouse_cv.contract.silver_tables import (
     coverage_file,
     images_file,
 )
-from lakehouse_cv.contract.studio_events import LEGACY_LABEL_CLASSES
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
-from lakehouse_cv.defs.corrections import (
-    build_corrections_key,
-    list_event_paths,
-    read_corrections_manifest,
-)
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
 from lakehouse_cv.sources.base import AnnotationOnlySource, read_raw_images
@@ -57,7 +51,6 @@ from lakehouse_cv.transforms.class_tables import (
     read_class_tables,
     select_class_by_source,
 )
-from lakehouse_cv.transforms.correction_overlay import CorrectionOverlay
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     discard_build,
@@ -102,16 +95,14 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         key=dg.AssetKey(["silver", name]),
         deps=[
             *(dg.AssetKey(["bronze", bronze_name]) for bronze_name in bronze_names),
-            build_corrections_key(name),
             CONFIG_CLASSES_KEY,
         ],
         group_name="silver",
         kinds={"silver", "parquet"},
         code_version=code_version,
         description=(
-            f"{name} on the synsets of config/classes, with the corrections of the "
-            "curators applied, as one images, one boxes and one coverage Parquet per "
-            "split. Per box "
+            f"{name} on the synsets of config/classes, as one images, one boxes and "
+            "one coverage Parquet per split. Per box "
             "`attr_*` columns carry what the source published; "
             "LightlyStudio cannot display them yet."
         ),
@@ -141,24 +132,18 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
             # A file name of such a source is relative to the bronze with the images.
             image_roots = {split: image_bronze.path for split in bronze.splits}
         silver_dir = lake.paths.silver_dir(name)
-        corrections = read_corrections_manifest(paths=lake.paths, name=name)
         classes_build_id = read_upstream_build_id(
             context=context, key=CONFIG_CLASSES_KEY
         )
         class_tables = read_built_class_tables(
             paths=lake.paths, build_id=classes_build_id
         )
-        # Bronze pins every file it names, and an event file never changes, so the
-        # manifests name the inputs.
+        # Bronze pins every file it names, so the manifests name the inputs.
         build_id = derive_build_id(
             [
                 code_version,
                 derive_class_slice_fingerprint(dataset=name, tables=class_tables),
                 *(bronze_path.read_text() for bronze_path in bronze_paths),
-                *(
-                    f"{event_file.chain_id}/{event_file.event_file_id}"
-                    for event_file in corrections.event_files
-                ),
             ]
         )
         if reuse_whole_build(
@@ -177,14 +162,6 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         )
         class_by_source = select_class_by_source(
             dataset=name, source_class_map=class_tables["source_class_map"]
-        )
-        overlay = CorrectionOverlay.from_event_files(
-            list_event_paths(
-                paths=lake.paths,
-                manifest=corrections,
-                last_event=corrections.last_event,
-            ),
-            classes=classes,
         )
 
         # Counted by the writer as it streams, not read back off the Parquet. These
@@ -206,13 +183,10 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                     dataset=name,
                     split=split,
                     images=iter_with_progress(
-                        items=overlay.apply_to_silver_images(
-                            split=split,
-                            images=normalizer.normalize_to_silver_images(
-                                read_raw_images(
-                                    source=source, bronze_dir=bronze_dir, split=split
-                                )
-                            ),
+                        items=normalizer.normalize_to_silver_images(
+                            read_raw_images(
+                                source=source, bronze_dir=bronze_dir, split=split
+                            )
                         ),
                         progress=ProgressLog(
                             log=context.log.info, label=f"{split} images normalised"
@@ -230,8 +204,6 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 f"{counts.num_claims} claims, "
                 f"{sum(normalizer.dropped_box_reasons.values())} dropped"
             )
-        # The overlay counts across the splits, so its tally joins once.
-        dropped_box_reasons.update(overlay.dropped_box_reasons)
 
         problems = [
             *find_box_problems(
@@ -264,7 +236,6 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 commercial_use=spec.commercial_use,
                 image_roots=image_roots,
                 splits=list(bronze.splits),
-                last_event=corrections.last_event,
                 classes_build_id=classes_build_id,
             ),
         )
@@ -277,8 +248,6 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 num_boxes=num_boxes,
                 num_claims=num_claims,
                 dropped_box_reasons=dropped_box_reasons,
-                num_event_files=len(corrections.event_files),
-                num_corrections_applied=overlay.num_applied,
                 unmapped_source_classes=unmapped_source_classes,
                 unmapped_coverage_classes=unmapped_coverage_classes,
             ),
@@ -338,8 +307,6 @@ def _build_run_metadata(
     num_boxes: int,
     num_claims: int,
     dropped_box_reasons: Mapping[str, int],
-    num_event_files: int,
-    num_corrections_applied: int,
     unmapped_source_classes: Counter[str],
     unmapped_coverage_classes: Counter[str],
 ) -> dict:
@@ -352,8 +319,6 @@ def _build_run_metadata(
         "num_claims": num_claims,
         "license": license_name,
         "dropped_reasons": dg.MetadataValue.json(dict(dropped_box_reasons)),
-        "num_event_files": num_event_files,
-        "num_corrections_applied": num_corrections_applied,
         "unmapped_source_classes": dg.MetadataValue.json(
             dict(unmapped_source_classes.most_common(MAX_UNMAPPED_SOURCE_CLASSES))
         ),
@@ -498,61 +463,6 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
 
     @dg.asset_check(
         asset=key,
-        name="corrections_are_applied",
-        description=(
-            "Every edited box that is no tombstone is in silver, and every label of a "
-            "curator is a class of config/classes or a label from before the synsets."
-        ),
-    )
-    def _corrections_are_applied(lake: CvLakeResource) -> dg.AssetCheckResult:
-        """Report what the overlay could not apply as the curator meant it.
-
-        Neither case fails the run. A box with an unknown label is in silver as
-        `other.n.01`, and an event with no box changes nothing.
-        """
-        manifest = read_silver_manifest(paths=lake.paths, name=name)
-        folded = list_event_paths(
-            paths=lake.paths,
-            manifest=read_corrections_manifest(paths=lake.paths, name=name),
-            last_event=manifest.last_event,
-        )
-        if not folded:
-            return dg.AssetCheckResult(passed=True, metadata={"num_event_files": 0})
-        parameters = {
-            "events": [str(path) for path in folded],
-            "boxes": str(
-                silver_build_dir(paths=lake.paths, manifest=manifest)
-                / "boxes"
-                / "*.parquet"
-            ),
-        }
-        with lake.store.duckdb() as connection:
-            orphans = connection.execute(
-                query=_ORPHAN_EVENT_QUERY, parameters=parameters
-            ).fetchall()
-            unknown_labels = connection.execute(
-                query=_UNKNOWN_LABEL_QUERY,
-                parameters={
-                    "events": parameters["events"],
-                    "names": sorted(
-                        read_current_class_tree(lake).names
-                        | LEGACY_LABEL_CLASSES.keys()
-                    ),
-                },
-            ).fetchall()
-        return dg.AssetCheckResult(
-            passed=not orphans and not unknown_labels,
-            severity=dg.AssetCheckSeverity.WARN,
-            metadata={
-                "num_event_files": len(folded),
-                "num_orphans": len(orphans),
-                "orphans": [box_id for (box_id,) in orphans[:10]],
-                "unknown_labels": [label for (label,) in unknown_labels],
-            },
-        )
-
-    @dg.asset_check(
-        asset=key,
         name="classes_are_mapped",
         description=(
             "Every source category maps to a synset. A box of an unmapped category is "
@@ -589,7 +499,6 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
         _coverage_is_valid,
         _absent_classes_have_no_box,
         _images_exist,
-        _corrections_are_applied,
         _classes_are_mapped,
     ]
 
@@ -669,43 +578,14 @@ order by all
 """
 
 
-# The latest event of each box, in the order of the files and then of the log.
-_LATEST_EVENTS = """
-select * from read_parquet($events, filename = true)
-qualify row_number() over (
-    partition by box_id order by list_position($events, filename) desc,
-        log_sequence desc
-) = 1
-"""
-
-# An edited box that is no tombstone and that silver does not hold. Its image is not in
-# the split, or the box has no area inside the image. A tombstone leaves no trace either
-# way, so this cannot report it.
-_ORPHAN_EVENT_QUERY = f"""
-with latest as ({_LATEST_EVENTS})
-select e.box_id
-from latest e
-left join read_parquet($boxes) b on b.box_id = e.box_id
-where not e.is_deleted and b.box_id is null
-order by e.box_id
-"""
-
 _UNMAPPED_SOURCE_CLASS_QUERY = """
 select source_class, count(*) as num_boxes
 from read_parquet($boxes)
-where class_name = $fallback and origin = 'source' and not is_class_corrected
+where class_name = $fallback
 group by source_class
 order by num_boxes desc, source_class
 limit $limit
 """
-
-_UNKNOWN_LABEL_QUERY = """
-select distinct label_name
-from read_parquet($events)
-where label_name is not null and not list_contains($names, lower(label_name))
-order by label_name
-"""
-
 
 _names = list(SOURCE_BY_NAME)
 defs = dg.Definitions(
