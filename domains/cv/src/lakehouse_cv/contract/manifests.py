@@ -138,7 +138,9 @@ class SilverManifest(BuildManifest):
     # Keyed by the source's own split names, which are also the Parquet file stems.
     image_roots: dict[str, str]
     splits: list[str]
-    # The last curator edit that this silver folded, or None for the bare source.
+    # Always None: silver folds no curator edit (ADR 0028). A manifest from before
+    # holds the last edit that it folded. Gold reads it until it merges
+    # `silver/curated`.
     last_event: EventMarker | None = None
     # The build of config/classes that this silver read. None before silver read it.
     classes_build_id: str | None = None

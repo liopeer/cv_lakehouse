@@ -14,14 +14,12 @@ corrections are made on gold.
 
 import dagster as dg
 import httpx
-from upath import UPath
 
 from lakehouse_core.column_schemas import build_column_schema
 from lakehouse_core.manifest_files import read_manifest, write_manifest
 from lakehouse_cv.contract.manifests import (
     CORRECTIONS_MANIFEST,
     CorrectionsManifest,
-    EventMarker,
 )
 from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
 from lakehouse_cv.defs.resources import CvLakeResource
@@ -49,23 +47,6 @@ def read_corrections_manifest(paths: CvLakePaths, name: str) -> CorrectionsManif
     if not path.exists():
         return CorrectionsManifest(dataset=name)
     return read_manifest(path=path, model=CorrectionsManifest)
-
-
-def list_event_paths(
-    *, paths: CvLakePaths, manifest: CorrectionsManifest, last_event: EventMarker | None
-) -> list[UPath]:
-    """Return the event files in the order of bronze, up to the one of `last_event`."""
-    if last_event is None:
-        return []
-    files: list[UPath] = []
-    for event_file in manifest.event_files:
-        files.append(paths.corrections_dir(manifest.dataset) / event_file.file.path)
-        if (event_file.chain_id, event_file.last_log_sequence) == (
-            last_event.chain_id,
-            last_event.log_sequence,
-        ):
-            return files
-    raise ValueError(f"Bronze holds no event file that ends at {last_event}.")
 
 
 def open_export_client(timeout: float) -> httpx.Client:
@@ -118,7 +99,7 @@ def build_corrections_asset(name: str) -> dg.AssetsDefinition:
         kinds={"bronze", "parquet", "lightlystudio"},
         description=(
             f"The edits that curators made to {name} in LightlyStudio, as immutable "
-            "event files. Silver folds every one of them."
+            "event files. No asset reads them until silver/curated does."
         ),
         # A box has one row per edit, so the events have no key.
         metadata={
