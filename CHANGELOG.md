@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/liopeer/cv_lakehouse/compare/v0.15.0...v0.16.0) (2026-12-19)
+
+
+### Features
+
+* **cv:** fetch the images of an export release ([#127](https://github.com/liopeer/cv_lakehouse/issues/127)) ([382dab8](https://github.com/liopeer/cv_lakehouse/commit/382dab83467eb55e4f07e1932b9de96cbbaa2f74))
+
 ## [0.15.0](https://github.com/liopeer/cv_lakehouse/compare/v0.14.0...v0.15.0) (2026-12-19)
 
 
