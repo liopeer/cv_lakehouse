@@ -261,9 +261,10 @@ def read_gold_page(
     with store.duckdb() as connection:
         if reads_boxes:
             box_filter = row_filter if isinstance(row_filter, BoxFilter) else None
+            # Two groups can hold the same bytes as two images, so the group joins too.
             conditions = [
-                f"g.image_key in (select i.image_key from ({images_sql}) i "
-                f"{_join_conditions(image_conditions)})"
+                "(g.gold_group, g.image_key) in (select i.gold_group, i.image_key "
+                f"from ({images_sql}) i {_join_conditions(image_conditions)})"
             ]
             class_sql = "g.class_name"
             joins = ""

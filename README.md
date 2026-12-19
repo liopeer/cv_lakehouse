@@ -474,8 +474,8 @@ Gold changes with every correction, and a benchmark must not. The asset
 - `_release.json` names the build of each group and the silver build of each set.
 - A release holds no vector.
 
-A release before the gold groups holds files per dataset and split. The API answers 410
-for it. Run the asset by hand, when a round of corrections is done.
+A release before the gold groups holds files per dataset and split. The API serves its
+manifest, and answers 410 for its rows. Run the asset by hand, when a round of corrections is done.
 
 ### The gold API
 
