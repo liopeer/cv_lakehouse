@@ -77,7 +77,8 @@ class MergedBox:
     w: float
     h: float
     resolution: BoxResolution
-    # Sorted by box id. Holds the winner and every superseded box.
+    # Sorted by box id and set. Holds the winner, every superseded box, and a member
+    # `curated` for each member box that a curator confirmed.
     members: tuple[MergeMember, ...]
     contested: bool
     commercial_use: bool
@@ -241,10 +242,19 @@ def merge_image(
     coverage: CoverageLookup,
     policy: TrustPolicy,
     image_commercial_use: bool,
+    deleted_box_ids: Collection[str] = frozenset(),
+    confirmed_box_ids: Collection[str] = frozenset(),
 ) -> ImageMerge:
-    by_id = {box.box_id: box for box in boxes}
+    """Merge the boxes of one image.
+
+    A curator deleted each box of `deleted_box_ids`, so it leaves with no vote. A
+    review confirmed each box of `confirmed_box_ids`.
+    """
+    deleted = frozenset(deleted_box_ids)
+    confirmed = frozenset(confirmed_box_ids)
+    by_id = {box.box_id: box for box in boxes if box.box_id not in deleted}
     superseded_by: dict[str, list[MergeBox]] = {}
-    for box in boxes:
+    for box in by_id.values():
         if box.dataset == CURATED_DATASET:
             superseded_by[box.box_id] = [
                 by_id[box_id] for box_id in sorted(box.supersedes) if box_id in by_id
@@ -252,7 +262,7 @@ def merge_image(
     superseded_ids = {
         box.box_id for replaced in superseded_by.values() for box in replaced
     }
-    kept = [box for box in boxes if box.box_id not in superseded_ids]
+    kept = [box for box in by_id.values() if box.box_id not in superseded_ids]
     result = match_boxes(
         boxes=[box.to_match_box() for box in kept],
         compatibility=hierarchy_compatibility(policy.tree),
@@ -265,6 +275,7 @@ def merge_image(
             cluster=cluster,
             by_id=by_id,
             superseded=superseded_by,
+            confirmed=confirmed,
             coverage=coverage,
             policy=policy,
             image_commercial_use=image_commercial_use,
@@ -284,6 +295,15 @@ def merge_image(
         )
         for pair in result.conflicts
     ]
+    held_ids = {member.box_id for box in merged for member in box.members}
+    findings += [
+        MergeFinding(
+            check=FindingCheck.REVIEW_BOX_MISSING,
+            box_id=box_id,
+            detail=f"a curator confirmed box {box_id}, and gold holds no such box here",
+        )
+        for box_id in sorted(confirmed - held_ids - deleted)
+    ]
     return ImageMerge(
         image_key=image_key,
         boxes=tuple(sorted(merged, key=lambda box: box.box_id)),
@@ -298,6 +318,7 @@ def _merge_cluster(
     cluster: MatchCluster,
     by_id: Mapping[str, MergeBox],
     superseded: Mapping[str, Sequence[MergeBox]],
+    confirmed: frozenset[str],
     coverage: CoverageLookup,
     policy: TrustPolicy,
     image_commercial_use: bool,
@@ -340,9 +361,15 @@ def _merge_cluster(
         resolution = BoxResolution.MATCHED
     else:
         resolution = BoxResolution.SINGLE
+    # A confirmed curated box is a member of `curated` already.
+    confirmations = [
+        MergeMember(dataset=CURATED_DATASET, box_id=box.box_id, iou=ious[box.box_id])
+        for box in members
+        if box.box_id in confirmed and box.dataset != CURATED_DATASET
+    ]
     contesting = (
         _find_contesting_set(box=winner, coverage=coverage, policy=policy)
-        if len(members) == 1 and not is_curated
+        if len(members) == 1 and not is_curated and winner.box_id not in confirmed
         else None
     )
     merged = MergedBox(
@@ -356,13 +383,16 @@ def _merge_cluster(
         resolution=resolution,
         members=tuple(
             sorted(
-                (
-                    MergeMember(
-                        dataset=box.dataset, box_id=box.box_id, iou=ious[box.box_id]
-                    )
-                    for box in [*members, *replaced]
-                ),
-                key=lambda member: member.box_id,
+                [
+                    *(
+                        MergeMember(
+                            dataset=box.dataset, box_id=box.box_id, iou=ious[box.box_id]
+                        )
+                        for box in [*members, *replaced]
+                    ),
+                    *confirmations,
+                ],
+                key=lambda member: (member.box_id, member.dataset),
             )
         ),
         contested=contesting is not None,

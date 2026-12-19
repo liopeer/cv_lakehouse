@@ -4,6 +4,7 @@
 #
 """Build gold/coco from a lake written file by file."""
 
+import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,14 +32,17 @@ from lakehouse_cv.transforms.gold_merge_build import (
 from tests.gold_group_lake import (
     FIXTURE_NAMES,
     GROUP_SETS,
+    CuratedRows,
     GroupImage,
     SilverCopy,
     derive_fixture_key,
+    write_curated,
     write_group_lake,
 )
 from tests.gold_merge_fixture import GOLD_MERGE_IMAGES, make_box
 
 BUILT_AT = datetime(2026, 12, 19, tzinfo=UTC)
+PERSON = "person.n.01"
 SPECS = [SPEC_BY_NAME[name] for name in GROUP_SETS]
 
 
@@ -347,3 +351,148 @@ def test_the_coverage_of_an_image_knows_only_the_sets_that_hold_it() -> None:
         None
     )
     assert coverage.find_status(dataset="coco", class_name="car.n.01") is None
+
+
+def _curated_image(*, name: str, curated: CuratedRows) -> GroupImage:
+    """An image of COCO alone, with one person box and the given curated rows."""
+    return GroupImage(
+        name=name,
+        copies=(
+            SilverCopy(
+                dataset="coco",
+                split="train",
+                file_name=f"img_{name}.jpg",
+                boxes=(
+                    make_box(dataset="coco", box_id=f"{name}-c", class_name=PERSON),
+                ),
+            ),
+        ),
+        curated=curated,
+    )
+
+
+CURATED_IMAGES = (
+    _curated_image(
+        name="moved",
+        curated=CuratedRows(
+            boxes=(
+                make_box(
+                    dataset="curated",
+                    box_id="moved-k",
+                    class_name=PERSON,
+                    x=150,
+                    supersedes=("moved-c",),
+                ),
+            ),
+        ),
+    ),
+    _curated_image(name="deleted", curated=CuratedRows(deleted=("deleted-c",))),
+    _curated_image(
+        name="reviewed",
+        curated=CuratedRows(reviewed_classes=(PERSON, "car.n.01")),
+    ),
+    _curated_image(
+        name="confirmed",
+        curated=CuratedRows(
+            reviewed_classes=(PERSON,), confirmed=("confirmed-c", "confirmed-gone")
+        ),
+    ),
+)
+
+
+def _build_curated(store: LakeStore) -> GoldGroupBuild:
+    return _build(
+        store=store, inputs=write_group_lake(store=store, images=CURATED_IMAGES)
+    )
+
+
+def _boxes_by_image(store: LakeStore, build: GoldGroupBuild) -> dict[str, list[dict]]:
+    boxes: dict[str, list[dict]] = {}
+    for row in _read(store=store, build=build, table="boxes"):
+        boxes.setdefault(row["image_key"], []).append(row)
+    return boxes
+
+
+def test_a_curated_box_on_an_image_of_one_set_goes_through_the_merge(
+    store: LakeStore,
+) -> None:
+    build = _build_curated(store)
+
+    (row,) = _boxes_by_image(store, build)[derive_fixture_key("moved")]
+    assert (row["box_id"], row["dataset"], row["origin"], row["x"]) == (
+        "moved-k",
+        "curated",
+        "curated",
+        150.0,
+    )
+    assert row["resolution"] == BoxResolution.CURATED.value
+    assert [(m["dataset"], m["box_id"]) for m in row["members"]] == [
+        ("coco", "moved-c"),
+        ("curated", "moved-k"),
+    ]
+    assert build.counts is not None
+    assert build.counts.num_merged_images == len(CURATED_IMAGES)
+
+
+def test_a_deleted_box_leaves_gold(store: LakeStore) -> None:
+    build = _build_curated(store)
+
+    assert derive_fixture_key("deleted") not in _boxes_by_image(store, build)
+
+
+def test_a_review_joins_the_coverage_and_contests_an_unconfirmed_box(
+    store: LakeStore,
+) -> None:
+    build = _build_curated(store)
+
+    coverage = {
+        (row["image_key"], row["class_name"]): row["status"]
+        for row in _read(store=store, build=build, table="coverage")
+    }
+    reviewed = derive_fixture_key("reviewed")
+    assert coverage[(reviewed, "car.n.01")] == CoverageStatus.EXHAUSTIVE.value
+    (row,) = _boxes_by_image(store, build)[reviewed]
+    assert row["contested"]
+    (confirmed,) = _boxes_by_image(store, build)[derive_fixture_key("confirmed")]
+    assert not confirmed["contested"]
+    assert [(m["dataset"], m["box_id"]) for m in confirmed["members"]] == [
+        ("coco", "confirmed-c"),
+        ("curated", "confirmed-c"),
+    ]
+    findings = {
+        (row["check"], row["image_key"], row["box_id"])
+        for row in _read(store=store, build=build, table="findings")
+    }
+    assert (FindingCheck.CONTESTED.value, reviewed, "reviewed-c") in findings
+    assert (
+        FindingCheck.REVIEW_BOX_MISSING.value,
+        derive_fixture_key("confirmed"),
+        "confirmed-gone",
+    ) in findings
+
+
+def test_gold_names_the_curated_build_and_its_last_event(store: LakeStore) -> None:
+    build = _build_curated(store)
+
+    curated = build.manifest.inputs[-1]
+    assert (curated.dataset, curated.silver_build_id) == ("curated", "curated1")
+    assert build.manifest.last_event is not None
+    assert build.manifest.last_event.log_sequence == 7
+    assert curated.last_event == build.manifest.last_event
+
+
+def test_a_new_curated_build_gives_a_new_gold_build(store: LakeStore) -> None:
+    first = _build_curated(store)
+    inputs = write_group_lake(store=store, images=CURATED_IMAGES)
+    second = _build(
+        store=store,
+        inputs=dataclasses.replace(
+            inputs,
+            curated_build_id=write_curated(
+                paths=CvLakePaths(store.root), images=(), build_id="curated2"
+            ),
+        ),
+    )
+
+    assert second.manifest.build_id != first.manifest.build_id
+    assert derive_fixture_key("deleted") in _boxes_by_image(store, second)

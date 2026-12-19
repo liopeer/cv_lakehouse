@@ -147,7 +147,7 @@ def test_an_export_without_events_builds_empty_tables(
 def test_a_version_2_edit_and_review_land_in_the_tables(
     curated_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset="coco", rows=[EDIT, REVIEW], schema_version=2)
+    export_server.publish(dataset="gold.coco", rows=[EDIT, REVIEW], schema_version=2)
 
     _build_curated(curated_lake)
 
@@ -183,7 +183,7 @@ def test_a_version_2_edit_and_review_land_in_the_tables(
 def test_a_second_run_reuses_the_build(
     curated_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset="coco", rows=[EDIT], schema_version=2)
+    export_server.publish(dataset="gold.coco", rows=[EDIT], schema_version=2)
     _build_curated(curated_lake)
     first = _read_manifest(curated_lake).build_id
 
@@ -201,10 +201,10 @@ def test_a_second_run_reuses_the_build(
 def test_a_new_event_file_gives_a_new_build(
     curated_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset="coco", rows=[EDIT], schema_version=2)
+    export_server.publish(dataset="gold.coco", rows=[EDIT], schema_version=2)
     _build_curated(curated_lake)
     first = _read_manifest(curated_lake).build_id
-    export_server.publish(dataset="coco", rows=[REVIEW], schema_version=2)
+    export_server.publish(dataset="gold.coco", rows=[REVIEW], schema_version=2)
 
     _build_curated(curated_lake)
 
@@ -220,7 +220,7 @@ def test_a_version_1_file_finds_its_image_in_the_media_files(
         assets=[build_image_files_asset(source) for source in IMAGE_SOURCES],
     )
     export_server.publish(
-        dataset="wider_face",
+        dataset="gold.wider_face",
         rows=[V1_RELABEL, {**V1_RELABEL, "file_name": "gone.jpg"}],
     )
 

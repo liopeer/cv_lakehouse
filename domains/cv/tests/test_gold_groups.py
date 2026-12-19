@@ -111,7 +111,7 @@ def test_a_gold_group_merges_the_sets_of_its_config(
     assert result.success
     manifest = read_gold_group_manifest(paths=group_lake.paths, group="coco")
     assert manifest is not None
-    assert [item.dataset for item in manifest.inputs] == ["coco"]
+    assert [item.dataset for item in manifest.inputs] == ["coco", "curated"]
 
 
 def test_a_gold_group_rejects_a_set_of_another_group(

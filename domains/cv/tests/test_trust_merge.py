@@ -14,6 +14,7 @@ from lakehouse_cv.contract.deployment_settings import TrustSettings
 from lakehouse_cv.contract.merge_vocabulary import BoxResolution, FindingCheck
 from lakehouse_cv.transforms.trust_merge import (
     ImageMerge,
+    MergeBox,
     MappedCoverage,
     TrustPolicy,
     merge_image,
@@ -265,3 +266,118 @@ def test_an_unknown_class_in_the_trust_fails() -> None:
         TrustPolicy.from_settings(
             trust=trust, tree=build_class_tree(), set_names=["coco"]
         )
+
+
+_PERSON = "person.n.01"
+# A review of person on the image: curated covers person in full there.
+_REVIEWED = MappedCoverage(statuses={("curated", _PERSON): CoverageStatus.EXHAUSTIVE})
+
+
+def _merge_reviewed(
+    *,
+    boxes: list[MergeBox],
+    confirmed: frozenset[str] = frozenset(),
+    deleted: frozenset[str] = frozenset(),
+) -> ImageMerge:
+    return merge_image(
+        image_key="reviewed",
+        boxes=boxes,
+        coverage=_REVIEWED,
+        policy=_policy(),
+        image_commercial_use=True,
+        deleted_box_ids=deleted,
+        confirmed_box_ids=confirmed,
+    )
+
+
+def test_a_review_contests_a_box_that_it_did_not_confirm() -> None:
+    merge = _merge_reviewed(
+        boxes=[make_box(dataset="coco", box_id="c", class_name=_PERSON)]
+    )
+
+    (box,) = merge.boxes
+    assert box.contested
+    assert [(f.check, f.box_id) for f in merge.findings] == [
+        (FindingCheck.CONTESTED, "c")
+    ]
+
+
+def test_a_confirmed_box_stays_and_gets_the_member_curated() -> None:
+    merge = _merge_reviewed(
+        boxes=[make_box(dataset="coco", box_id="c", class_name=_PERSON)],
+        confirmed=frozenset({"c"}),
+    )
+
+    (box,) = merge.boxes
+    assert not box.contested
+    assert box.resolution == BoxResolution.SINGLE
+    assert [(m.dataset, m.box_id, m.iou) for m in box.members] == [
+        ("coco", "c", 1.0),
+        ("curated", "c", 1.0),
+    ]
+    assert merge.findings == ()
+
+
+def test_a_confirmed_member_gets_its_iou_with_the_winner() -> None:
+    merge = _merge_reviewed(
+        boxes=[
+            make_box(dataset="coco", box_id="c", class_name=_PERSON),
+            make_box(dataset="lvis", box_id="l", class_name=_PERSON, x=105),
+        ],
+        confirmed=frozenset({"c"}),
+    )
+
+    (box,) = merge.boxes
+    ious = {(m.dataset, m.box_id): m.iou for m in box.members}
+    assert ious[("curated", "c")] == ious[("coco", "c")]
+    assert ious[("curated", "c")] < 1.0
+
+
+def test_a_confirmed_box_that_gold_lacks_gives_a_finding() -> None:
+    merge = _merge_reviewed(
+        boxes=[make_box(dataset="coco", box_id="c", class_name=_PERSON)],
+        confirmed=frozenset({"c", "gone"}),
+    )
+
+    assert [(f.check, f.box_id) for f in merge.findings] == [
+        (FindingCheck.REVIEW_BOX_MISSING, "gone")
+    ]
+
+
+def test_a_deleted_box_leaves_without_a_vote() -> None:
+    merge = _merge_reviewed(
+        boxes=[
+            make_box(dataset="coco", box_id="c", class_name=_PERSON),
+            make_box(dataset="lvis", box_id="l", class_name="baby.n.01", x=101),
+        ],
+        confirmed=frozenset({"c", "l"}),
+        deleted=frozenset({"l"}),
+    )
+
+    (box,) = merge.boxes
+    assert (box.box_id, box.class_name) == ("c", _PERSON)
+    assert {m.box_id for m in box.members} == {"c"}
+    assert merge.findings == ()
+
+
+def test_a_curated_box_supersedes_the_box_of_the_only_other_set() -> None:
+    merge = _merge_reviewed(
+        boxes=[
+            make_box(dataset="coco", box_id="c", class_name=_PERSON),
+            make_box(
+                dataset="curated",
+                box_id="k",
+                class_name=_PERSON,
+                x=140,
+                supersedes=("c",),
+            ),
+        ]
+    )
+
+    (box,) = merge.boxes
+    assert (box.box_id, box.resolution, box.x) == ("k", BoxResolution.CURATED, 140)
+    assert [(m.dataset, m.box_id) for m in box.members] == [
+        ("coco", "c"),
+        ("curated", "k"),
+    ]
+    assert not box.contested

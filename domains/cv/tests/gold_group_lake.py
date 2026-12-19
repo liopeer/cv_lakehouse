@@ -37,10 +37,13 @@ from lakehouse_cv.contract.manifests import (
     CLASSES_MANIFEST,
     COVERAGE_RULES_MANIFEST,
     MEDIA_MANIFEST,
+    CURATED_MANIFEST,
     SILVER_MANIFEST,
     ClassesManifest,
     CoverageRulesManifest,
+    CuratedManifest,
     CvBronzeManifest,
+    EventMarker,
     MediaManifest,
     SilverManifest,
     build_dir,
@@ -53,6 +56,7 @@ from lakehouse_cv.contract.media_tables import (
 )
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
+    CURATED_DATASET,
     COVERAGE_SCHEMA,
     IMAGE_SCHEMA,
     boxes_file,
@@ -65,6 +69,12 @@ from lakehouse_cv.transforms.gold_merge_build import (
     GoldGroupBuild,
     GoldGroupInputs,
     build_gold_group,
+)
+from lakehouse_cv.transforms.curated_set import (
+    CuratedBox,
+    CuratedSet,
+    Supersession,
+    write_curated_set,
 )
 from lakehouse_cv.transforms.layer_builds import publish_build
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
@@ -101,18 +111,34 @@ class SilverCopy:
 
 
 @dataclass(frozen=True)
+class CuratedRows:
+    """The rows of `silver/curated` on one image."""
+
+    boxes: tuple[MergeBox, ...] = ()
+    # The boxes that a curator deleted.
+    deleted: tuple[str, ...] = ()
+    # The classes and the boxes of a review.
+    reviewed_classes: tuple[str, ...] = ()
+    confirmed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class GroupImage:
     name: str
     copies: tuple[SilverCopy, ...]
     # The size of the file. None is the size of every copy.
     file_size: tuple[int, int] | None = None
+    curated: CuratedRows = CuratedRows()
 
 
 def _copies_of_fixture(name: str) -> tuple[SilverCopy, ...]:
     image = next(image for image in GOLD_MERGE_IMAGES if image.image_key == name)
     held = sorted(
-        {box.dataset for box in image.boxes}
-        | {dataset for dataset, _ in image.coverage}
+        (
+            {box.dataset for box in image.boxes}
+            | {dataset for dataset, _ in image.coverage}
+        )
+        - {CURATED_DATASET}
     )
     return tuple(
         SilverCopy(
@@ -130,10 +156,15 @@ def _copies_of_fixture(name: str) -> tuple[SilverCopy, ...]:
     )
 
 
-# The curated case 09 needs the set curated, which has no silver yet.
-FIXTURE_NAMES = tuple(
-    image.image_key for image in GOLD_MERGE_IMAGES if image.image_key != "09"
-)
+FIXTURE_NAMES = tuple(image.image_key for image in GOLD_MERGE_IMAGES)
+
+
+def _curated_of_fixture(name: str) -> CuratedRows:
+    image = next(image for image in GOLD_MERGE_IMAGES if image.image_key == name)
+    return CuratedRows(
+        boxes=tuple(box for box in image.boxes if box.dataset == CURATED_DATASET)
+    )
+
 
 EXTRA_IMAGES = (
     GroupImage(
@@ -249,7 +280,14 @@ EXTRA_IMAGES = (
 )
 
 GROUP_IMAGES = (
-    *(GroupImage(name=name, copies=_copies_of_fixture(name)) for name in FIXTURE_NAMES),
+    *(
+        GroupImage(
+            name=name,
+            copies=_copies_of_fixture(name),
+            curated=_curated_of_fixture(name),
+        )
+        for name in FIXTURE_NAMES
+    ),
     *EXTRA_IMAGES,
 )
 
@@ -297,7 +335,92 @@ def write_group_lake(
             source: _write_image_files(paths=paths, images=images, source=source)
             for source in sources
         },
+        curated_build_id=write_curated(
+            paths=paths, images=images, build_id=f"curated{silver_suffix}"
+        ),
     )
+
+
+def write_curated(
+    *, paths: CvLakePaths, images: Sequence[GroupImage], build_id: str
+) -> str:
+    """Write the curated rows of the images as a build of `silver/curated`."""
+    rows = [(derive_fixture_key(image.name), image.curated) for image in images]
+    curated = CuratedSet(
+        boxes=tuple(
+            sorted(
+                (
+                    CuratedBox(
+                        box_id=box.box_id,
+                        image_key=key,
+                        class_name=box.class_name,
+                        source_class=box.class_name,
+                        x=box.x,
+                        y=box.y,
+                        w=box.w,
+                        h=box.h,
+                        studio_dataset="gold.coco",
+                        chain_id="chain",
+                        studio_box_id=box.box_id,
+                        log_sequence=1,
+                    )
+                    for key, curated in rows
+                    for box in curated.boxes
+                ),
+                key=lambda box: box.box_id,
+            )
+        ),
+        supersessions=tuple(
+            sorted(
+                [
+                    *(
+                        Supersession(
+                            image_key=key, box_id=box.box_id, superseded_box_id=other
+                        )
+                        for key, curated in rows
+                        for box in curated.boxes
+                        for other in box.supersedes
+                    ),
+                    *(
+                        Supersession(
+                            image_key=key, box_id=None, superseded_box_id=other
+                        )
+                        for key, curated in rows
+                        for other in curated.deleted
+                    ),
+                ],
+                key=lambda row: (row.image_key, row.superseded_box_id),
+            )
+        ),
+        coverage=tuple(
+            sorted(
+                (key, class_name)
+                for key, curated in rows
+                for class_name in curated.reviewed_classes
+            )
+        ),
+        confirmations=tuple(
+            sorted(
+                (key, box_id) for key, curated in rows for box_id in curated.confirmed
+            )
+        ),
+    )
+    layer_dir = paths.silver_dir(CURATED_DATASET)
+    write_curated_set(
+        curated=curated,
+        curated_build_dir=build_dir(layer_dir=layer_dir, build_id=build_id),
+    )
+    publish_build(
+        manifest_path=layer_dir / CURATED_MANIFEST,
+        manifest=CuratedManifest(
+            build_id=build_id,
+            code_version="test",
+            classes_build_id="classes1",
+            event_builds={"coco": "none"},
+            last_events={"coco": EventMarker(chain_id="chain", log_sequence=7)},
+        ),
+    )
+    return build_id
 
 
 def _write_table(*, path: UPath, table: pa.Table) -> None:

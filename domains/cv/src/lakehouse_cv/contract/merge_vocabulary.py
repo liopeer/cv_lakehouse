@@ -35,3 +35,5 @@ class FindingCheck(StrEnum):
     SIZE_MISMATCH = "size_mismatch"
     # One set holds the same bytes under two file names. Gold takes one of them.
     DUPLICATE_FILE = "duplicate_file"
+    # A curator confirmed a box on a reviewed image, and gold holds no such box there.
+    REVIEW_BOX_MISSING = "review_box_missing"

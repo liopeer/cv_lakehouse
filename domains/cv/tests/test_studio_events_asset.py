@@ -19,12 +19,14 @@ from lakehouse_cv.defs.studio_events import (
     build_studio_export_asset,
     build_studio_export_key,
     derive_events_data_version,
+    name_studio_dataset,
     read_studio_events_manifest,
 )
 from tests.export_fakes import EXPORT_URL, FakeExportServer
 from tests.lake_runs import run_assets
 
 GROUP = "wider_face"
+STUDIO_DATASET = name_studio_dataset(GROUP)
 MOVED = {
     "dataset": GROUP,
     "split": "train",
@@ -120,10 +122,21 @@ def test_an_observation_reports_the_latest_event_file(
     export_server: FakeExportServer,
     dagster_instance: dg.DagsterInstance,
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
-    latest = export_server.publish(dataset=GROUP, rows=[DELETED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
+    latest = export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
 
     assert _observe(lake=export_lake, instance=dagster_instance) == latest
+
+
+def test_the_events_of_a_dataset_before_the_groups_are_not_fetched(
+    export_lake: CvLakeResource,
+    export_server: FakeExportServer,
+    dagster_instance: dg.DagsterInstance,
+) -> None:
+    export_server.publish(dataset=GROUP, rows=[DELETED])
+
+    assert STUDIO_DATASET == "gold.wider_face"
+    assert _observe(lake=export_lake, instance=dagster_instance) == "none"
 
 
 def test_the_events_record_the_observed_export(
@@ -131,7 +144,7 @@ def test_the_events_record_the_observed_export(
     export_server: FakeExportServer,
     dagster_instance: dg.DagsterInstance,
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     observed = _observe(lake=export_lake, instance=dagster_instance)
 
     result = _materialize(export_lake)
@@ -167,7 +180,7 @@ def _find_event_file(
 def test_an_event_file_is_pinned_as_published(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    event_file_id = export_server.publish(dataset=GROUP, rows=[MOVED, DELETED])
+    event_file_id = export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED, DELETED])
 
     result = _materialize(export_lake)
 
@@ -190,13 +203,13 @@ def test_an_event_file_is_pinned_as_published(
 def test_a_later_run_fetches_only_the_new_event_file(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    first = export_server.publish(dataset=GROUP, rows=[MOVED])
+    first = export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
     first_file = _find_event_file(
         lake=export_lake, server=export_server, event_file_id=first
     )
     first_modified = first_file.stat().st_mtime_ns
-    second = export_server.publish(dataset=GROUP, rows=[DELETED])
+    second = export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
 
     result = _materialize(export_lake)
 
@@ -216,7 +229,7 @@ def test_a_later_run_fetches_only_the_new_event_file(
 def test_a_run_with_no_new_event_file_keeps_the_data_version(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     first = _read_data_version(_materialize(export_lake))
 
     assert _read_data_version(_materialize(export_lake)) == first
@@ -225,10 +238,10 @@ def test_a_run_with_no_new_event_file_keeps_the_data_version(
 def test_a_stored_event_file_that_the_export_changed_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
     export_server.listings.clear()
-    export_server.publish(dataset=GROUP, rows=[DELETED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
 
     assert not _materialize(lake=export_lake, raise_on_error=False).success
 
@@ -236,7 +249,7 @@ def test_a_stored_event_file_that_the_export_changed_fails_the_run(
 def test_a_stored_event_file_that_changed_on_disk_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    event_file_id = export_server.publish(dataset=GROUP, rows=[MOVED])
+    event_file_id = export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
     path = _find_event_file(
         lake=export_lake, server=export_server, event_file_id=event_file_id
@@ -250,7 +263,7 @@ def test_an_export_that_lost_its_log_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
     """The same database lists fewer files, and silver/curated must not lose an edit."""
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
     export_server.listings.clear()
 
@@ -268,10 +281,10 @@ def test_an_export_that_lost_its_log_fails_the_run(
 def test_an_event_file_with_the_wrong_parent_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
-    export_server.publish(dataset=GROUP, rows=[DELETED])
-    export_server.listings[GROUP][1]["parent_event_file_id"] = "000001-other"
+    export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
+    export_server.listings[STUDIO_DATASET][1]["parent_event_file_id"] = "000001-other"
 
     assert not _materialize(lake=export_lake, raise_on_error=False).success
 
@@ -279,10 +292,10 @@ def test_an_event_file_with_the_wrong_parent_fails_the_run(
 def test_an_event_file_with_a_gap_in_the_log_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     _materialize(export_lake)
-    export_server.publish(dataset=GROUP, rows=[DELETED])
-    export_server.listings[GROUP][1]["after_log_sequence"] = 5
+    export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
+    export_server.listings[STUDIO_DATASET][1]["after_log_sequence"] = 5
 
     assert not _materialize(lake=export_lake, raise_on_error=False).success
 
@@ -290,13 +303,13 @@ def test_an_event_file_with_a_gap_in_the_log_fails_the_run(
 def test_a_new_database_starts_a_chain_and_the_asset_keeps_the_old_one(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    old = export_server.publish(dataset=GROUP, rows=[MOVED])
+    old = export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     old_chain = export_server.chain_id
     _materialize(export_lake)
     export_server.start_new_chain()
 
     assert _materialize(export_lake).success
-    new = export_server.publish(dataset=GROUP, rows=[DELETED])
+    new = export_server.publish(dataset=STUDIO_DATASET, rows=[DELETED])
     _materialize(export_lake)
 
     manifest = read_studio_events_manifest(paths=export_lake.paths, group=GROUP)
@@ -309,7 +322,7 @@ def test_a_new_database_starts_a_chain_and_the_asset_keeps_the_old_one(
 def test_a_download_with_the_wrong_bytes_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
     (path,) = export_server.files
     export_server.files[path] = b"x" * len(export_server.files[path])
 
@@ -335,8 +348,8 @@ REVIEW = {
 def test_a_version_2_file_is_pinned_with_its_version(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[MOVED])
-    export_server.publish(dataset=GROUP, rows=[REVIEW], schema_version=2)
+    export_server.publish(dataset=STUDIO_DATASET, rows=[MOVED])
+    export_server.publish(dataset=STUDIO_DATASET, rows=[REVIEW], schema_version=2)
 
     _materialize(export_lake)
 
@@ -351,8 +364,8 @@ def test_a_version_2_file_is_pinned_with_its_version(
 def test_a_file_of_another_version_than_listed_fails_the_run(
     export_lake: CvLakeResource, export_server: FakeExportServer
 ) -> None:
-    export_server.publish(dataset=GROUP, rows=[REVIEW], schema_version=2)
-    del export_server.listings[GROUP][0]["schema_version"]
+    export_server.publish(dataset=STUDIO_DATASET, rows=[REVIEW], schema_version=2)
+    del export_server.listings[STUDIO_DATASET][0]["schema_version"]
 
     assert not _materialize(lake=export_lake, raise_on_error=False).success
     assert (

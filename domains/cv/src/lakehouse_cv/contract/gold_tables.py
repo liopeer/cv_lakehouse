@@ -94,9 +94,8 @@ GROUP_BOX_SCHEMA = pa.schema(
         # A more trusted set covers the class on the image and has no box here.
         pa.field(name="contested", type=pa.bool_(), nullable=False),
         *(field for field in ATTRIBUTE_COLUMNS if field.name not in FLAG_COLUMNS),
+        # A value of `BoxOrigin`: `source`, or `curated` for a box of a curator.
         pa.field(name="origin", type=pa.string(), nullable=False),
-        pa.field(name="is_class_corrected", type=pa.bool_(), nullable=False),
-        pa.field(name="is_geometry_corrected", type=pa.bool_(), nullable=False),
         # The licences of the winner, of the set of the class and of the image.
         pa.field(name="commercial_use", type=pa.bool_(), nullable=False),
     ]
