@@ -33,3 +33,26 @@ def read_optional_upstream_build_id(
     return (
         None if materialization is None else materialization.tags.get(DATA_VERSION_TAG)
     )
+
+
+def read_upstream_partition_build_id(
+    *, context: dg.AssetExecutionContext, key: dg.AssetKey, partition: str
+) -> str:
+    records = context.instance.fetch_materializations(
+        records_filter=dg.AssetRecordsFilter(
+            asset_key=key, asset_partitions=[partition]
+        ),
+        limit=1,
+    ).records
+    materialization = records[0].asset_materialization if records else None
+    build_id = (
+        None if materialization is None else materialization.tags.get(DATA_VERSION_TAG)
+    )
+    if build_id is None:
+        raise dg.Failure(
+            description=(
+                f"{key.to_user_string()} [{partition}] has no build. Materialize it "
+                "first."
+            )
+        )
+    return build_id
