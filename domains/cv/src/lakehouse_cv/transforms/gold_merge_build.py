@@ -28,7 +28,7 @@ from upath import UPath
 from lakehouse_core.bronze_manifest import BRONZE_MANIFEST
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import read_manifest
-from lakehouse_core.parquet_files import open_parquet_writer
+from lakehouse_core.parquet_files import open_parquet_writer, read_parquet_table
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.coverage_rules import CoverageStatus, coverage_rules_file
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
@@ -232,11 +232,9 @@ def build_gold_group(
         build_id=inputs.coverage_rules_build_id,
         model=CoverageRulesManifest,
     )
-    rules = pq.read_table(
-        str(
-            coverage_rules_file(
-                build_dir(layer_dir=rules_dir, build_id=inputs.coverage_rules_build_id)
-            )
+    rules = read_parquet_table(
+        coverage_rules_file(
+            build_dir(layer_dir=rules_dir, build_id=inputs.coverage_rules_build_id)
         )
     ).filter(pc.field("dataset").isin(names))
     bronzes = {

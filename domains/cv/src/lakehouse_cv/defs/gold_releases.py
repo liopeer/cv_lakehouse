@@ -13,8 +13,9 @@ from datetime import UTC, datetime
 import dagster as dg
 
 from lakehouse_core.column_schemas import build_table_schema_metadata
-from lakehouse_cv.contract.gold_tables import STORED_GOLD_TABLES
-from lakehouse_cv.defs.gold import GOLD_KEY
+from lakehouse_cv.contract.gold_tables import GOLD_GROUP_TABLES
+from lakehouse_cv.contract.pixel_groups import PixelGroup
+from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
 from lakehouse_cv.transforms.gold_release import (
@@ -27,29 +28,52 @@ from lakehouse_cv.transforms.gold_release import (
 EVAL_RELEASE_KEY = dg.AssetKey(["gold", "eval_release"])
 
 
+class EvalReleaseConfig(dg.Config):
+    # The gold groups that the release takes. None takes every group. A lake that
+    # holds only some groups names them here.
+    groups: list[str] | None = None
+
+
 def build_eval_release_asset() -> dg.AssetsDefinition:
     @dg.asset(
         key=EVAL_RELEASE_KEY,
-        deps=[GOLD_KEY],
+        deps=list(GOLD_GROUP_KEYS.values()),
         group_name="gold",
         kinds={"gold", "parquet"},
         description=(
-            "A frozen copy of the val and test rows of gold. A run publishes the next "
-            "number, and no run changes an earlier one. A run skips when the rows are "
-            "those of the last release. Run it by hand, when a round of corrections "
-            "is done."
+            "A frozen copy of the val and test rows of every gold group. A run "
+            "publishes the next number, and no run changes an earlier one. A run skips "
+            "when the rows are those of the last release. Run it by hand, when a round "
+            "of corrections is done."
         ),
-        metadata=build_table_schema_metadata(STORED_GOLD_TABLES),
+        metadata=build_table_schema_metadata(
+            [table for table in GOLD_GROUP_TABLES if table.name != "findings"]
+        ),
         # A gold with the eval rows of the last release skips the step. See ADR 0017.
         output_required=False,
     )
     def _eval_release(
-        context: dg.AssetExecutionContext, lake: CvLakeResource
+        context: dg.AssetExecutionContext,
+        config: EvalReleaseConfig,
+        lake: CvLakeResource,
     ) -> Iterator[dg.MaterializeResult]:
+        names = [group.value for group in PixelGroup]
+        unknown = set(config.groups or []) - set(names)
+        if unknown:
+            raise dg.Failure(description=f"No such gold group: {sorted(unknown)}")
+        selected = [
+            group for group in PixelGroup if config.groups is None or group in config.groups
+        ]
         try:
             manifest = write_eval_release(
+                store=lake.store,
                 paths=lake.paths,
-                gold_build_id=read_upstream_build_id(context=context, key=GOLD_KEY),
+                gold_build_ids={
+                    group.value: read_upstream_build_id(
+                        context=context, key=GOLD_GROUP_KEYS[group]
+                    )
+                    for group in selected
+                },
                 created_at=datetime.now(tz=UTC),
             )
         except IdenticalReleaseError as error:
@@ -58,9 +82,8 @@ def build_eval_release_asset() -> dg.AssetsDefinition:
         yield dg.MaterializeResult(
             metadata={
                 "release": manifest.release,
-                "gold_build_id": manifest.gold_build_id,
-                "gold_code_version": manifest.gold_code_version,
-                "datasets": [dataset.dataset for dataset in manifest.datasets],
+                "groups": {group.group: group.gold_build_id for group in manifest.groups},
+                "rows_fingerprint": manifest.rows_fingerprint or "",
                 "num_files": len(manifest.files),
             }
         )

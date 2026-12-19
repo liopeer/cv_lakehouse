@@ -14,6 +14,7 @@ from lakehouse_cv.contract.config_tables import (
     CLASS_SCHEMA,
     SOURCE_CLASS_MAP_SCHEMA,
 )
+from lakehouse_cv.contract.pixel_groups import PixelGroup
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.defs import gold, silver, silver_embeddings
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
@@ -128,14 +129,14 @@ def test_a_split_role_change_marks_gold_stale_and_no_silver_asset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     silver_before = _silver_versions()
-    gold_before = gold.build_gold_asset().get_asset_spec().code_version
+    gold_before = gold.build_gold_group_asset(PixelGroup.WIDER_FACE).get_asset_spec().code_version
     source = SOURCE_BY_NAME["wider_face"]
     changed = dataclasses.replace(
         source.spec, split_roles={"train": SplitRole.TRAIN, "val": SplitRole.TEST}
     )
     monkeypatch.setattr(target=source, name="spec", value=changed)
 
-    assert gold.build_gold_asset().get_asset_spec().code_version != gold_before
+    assert gold.build_gold_group_asset(PixelGroup.WIDER_FACE).get_asset_spec().code_version != gold_before
     assert _silver_versions() == silver_before
 
 

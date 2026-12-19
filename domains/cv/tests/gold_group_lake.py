@@ -11,6 +11,7 @@ an image is the sha256 of its fixture name.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,7 +61,11 @@ from lakehouse_cv.contract.silver_tables import (
 )
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.source_registry import SPEC_BY_NAME
-from lakehouse_cv.transforms.gold_merge_build import GoldGroupInputs
+from lakehouse_cv.transforms.gold_merge_build import (
+    GoldGroupBuild,
+    GoldGroupInputs,
+    build_gold_group,
+)
 from lakehouse_cv.transforms.layer_builds import publish_build
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from lakehouse_cv.transforms.trust_merge import MergeBox
@@ -264,12 +269,18 @@ COCO_IMAGE_ROOT = "bronze/coco/train2017"
 
 
 def write_group_lake(
-    *, store: LakeStore, images: Sequence[GroupImage] = GROUP_IMAGES
+    *,
+    store: LakeStore,
+    images: Sequence[GroupImage] = GROUP_IMAGES,
+    silver_suffix: str = "1",
 ) -> GoldGroupInputs:
+    """Write every input of gold/coco. A new suffix writes new silver builds."""
     paths = CvLakePaths(store.root)
     return GoldGroupInputs(
         silver_build_ids={
-            name: _write_silver(paths=paths, name=name, images=images)
+            name: _write_silver(
+                paths=paths, name=name, images=images, build_id=f"{name}{silver_suffix}"
+            )
             for name in GROUP_SETS
         },
         trust_build_id=_write_trust(paths),
@@ -424,10 +435,29 @@ def _write_image_files(*, paths: CvLakePaths, images: Sequence[GroupImage]) -> s
     return "files1"
 
 
+def build_fixture_group(
+    *,
+    store: LakeStore,
+    images: Sequence[GroupImage] = GROUP_IMAGES,
+    silver_suffix: str = "1",
+) -> GoldGroupBuild:
+    """Write the inputs and build gold/coco on them."""
+    return build_gold_group(
+        store=store,
+        paths=CvLakePaths(store.root),
+        group="coco",
+        specs=[SPEC_BY_NAME[name] for name in GROUP_SETS],
+        inputs=write_group_lake(
+            store=store, images=images, silver_suffix=silver_suffix
+        ),
+        code_version="test",
+        built_at=datetime(2026, 12, 19, tzinfo=UTC),
+    )
+
+
 def _write_silver(
-    *, paths: CvLakePaths, name: str, images: Sequence[GroupImage]
+    *, paths: CvLakePaths, name: str, images: Sequence[GroupImage], build_id: str
 ) -> str:
-    build_id = f"{name}1"
     layer_dir = paths.silver_dir(name)
     target = build_dir(layer_dir=layer_dir, build_id=build_id)
     splits = ("train", "val")

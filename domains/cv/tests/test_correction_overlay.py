@@ -18,7 +18,6 @@ from lakehouse_cv.contract.box_identity import derive_box_id
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import CLASS_EDGE_SCHEMA, CLASS_SCHEMA
 from lakehouse_cv.contract.correction_actions import CorrectionAction
-from lakehouse_cv.contract.gold_tables import gold_boxes_file
 from lakehouse_cv.contract.manifests import SILVER_MANIFEST, SilverManifest
 from lakehouse_cv.contract.silver_tables import (
     BOX_SCHEMA,
@@ -41,7 +40,6 @@ from lakehouse_cv.transforms.correction_overlay import (
 )
 from tests.export_fakes import EXPORT_URL, FakeExportServer
 from tests.lake_runs import (
-    build_fixture_gold,
     find_silver_files,
     materialize_assets,
     materialize_inputs,
@@ -313,37 +311,6 @@ def test_a_new_database_keeps_the_edits_of_the_old_one(
     )
     assert manifest.last_event is not None
     assert manifest.last_event.chain_id == server.chain_id
-
-
-def test_gold_carries_what_a_curator_changed(
-    export_lake: tuple[CvLakeResource, FakeExportServer],
-) -> None:
-    rows = [
-        _event(FACE, label_name="head"),
-        _event(DRAWN, file_name=HANDSHAKING, geometry=(1.0, 1.0, 5.0, 5.0)),
-    ]
-    _build_silver(export_lake=export_lake, rows=rows)
-    lake = export_lake[0]
-    build = build_fixture_gold(
-        lake=lake,
-        specs=[SOURCE_BY_NAME[DATASET].spec],
-        code_version="test",
-        built_at=datetime(2026, 1, 1, tzinfo=UTC),
-    )
-
-    gold = pq.read_table(
-        gold_boxes_file(
-            build_dir=lake.paths.gold_build_dir(build.manifest.build_id),
-            dataset=DATASET,
-            split="train",
-        )
-    ).to_pylist()
-    by_id = {row["box_id"]: row for row in gold}
-    assert (by_id[FACE]["class_name"], by_id[FACE]["is_class_corrected"]) == (
-        "head.n.01",
-        True,
-    )
-    assert by_id[DRAWN]["origin"] == BoxOrigin.STUDIO
 
 
 def _classes() -> ClassTree:

@@ -20,9 +20,11 @@ class ImageSelection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    dataset: list[str] = Field(default_factory=list)
+    # The gold groups, such as `coco`.
+    group: list[str] = Field(default_factory=list)
+    # The annotation sets: an image matches when one of them holds it.
+    source: list[str] = Field(default_factory=list)
     role: list[SplitRole] = Field(default_factory=list)
-    split: list[str] = Field(default_factory=list)
     # Which val and test rows: the number of a release, or `draft` for the gold that
     # the curators work on. A request that can return such rows must name one, so no
     # benchmark moves to other rows without a change on its side. Train rows are
@@ -50,9 +52,12 @@ class ImageFilter(ImageSelection):
     """Select one page of images."""
 
     limit: int = Field(default=DEFAULT_ROW_LIMIT, ge=1, le=MAX_ROW_LIMIT)
-    # The `next_after` of the page before. Rows come in the order of their id.
+    # The `next_after` of the page before. Rows come in the order of their key.
     after: str | None = None
 
 
 class BoxFilter(ImageFilter):
     class_name: list[str] = Field(default_factory=list)
+    # Classes that each box maps to: the nearest is_a ancestor or the class itself. A
+    # box with none of them above it is left out. `class_name` then names these.
+    collapse_to: list[str] = Field(default_factory=list)

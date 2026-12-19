@@ -5,7 +5,6 @@
 """Materialize assets on a fixture lake. Nothing downloads."""
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from pathlib import Path
 
 import dagster as dg
@@ -13,22 +12,13 @@ import pytest
 from upath import UPath
 
 from lakehouse_core.bronze_asset import build_bronze_asset
-from lakehouse_cv.contract.class_tree import ClassTree
-from lakehouse_cv.contract.dataset_spec import DatasetSpec
-from lakehouse_cv.contract.manifests import (
-    CLASSES_MANIFEST,
-    ClassesManifest,
-    GoldClass,
-    build_dir,
-)
-from lakehouse_cv.defs import config
+from lakehouse_cv.defs import config, config_settings
+from lakehouse_cv.defs import silver as silver_defs
+from lakehouse_cv.defs.media import build_image_files_asset
 from lakehouse_cv.defs.resources import CvLakeResource
-from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
-from lakehouse_cv.transforms.class_tables import read_class_tables
-from lakehouse_cv.transforms.gold_build import GoldBuild, build_gold
+from lakehouse_cv.sources.source_registry import IMAGE_SOURCES, SOURCE_BY_NAME
 from lakehouse_cv.transforms.layer_builds import (
     embeddings_build_dir,
-    read_build_manifest,
     read_embeddings_manifest,
     read_silver_manifest,
     silver_build_dir,
@@ -147,46 +137,37 @@ def read_silver_build_ids(lake: CvLakeResource, names: Sequence[str]) -> dict[st
     }
 
 
-def build_fixture_gold(
-    *,
-    lake: CvLakeResource,
-    specs: Sequence[DatasetSpec],
-    code_version: str,
-    built_at: datetime,
-    class_targets: Mapping[str, str] | None = None,
-) -> GoldBuild:
-    """Build gold on the classes that the lake holds, as the gold asset does.
+# The sets that claim their classes per image.
+FEDERATED_SETS = ("lvis", "open_images")
 
-    `class_targets` replaces the targets of the classes. Give it a code version of its
-    own, as the build id does not digest it.
+
+def materialize_gold_inputs(*, lake: CvLakeResource, scratch_dir: Path) -> None:
+    """Build every input of the gold groups but bronze, WordNet and the classes.
+
+    The lake needs a settings directory for config/trust.
     """
-    layer_dir = lake.paths.config_dir("classes")
-    manifest = read_build_manifest(
-        path=layer_dir / CLASSES_MANIFEST, model=ClassesManifest
+    rules_csv = scratch_dir / "coverage_rules.csv"
+    rules_csv.parent.mkdir(parents=True, exist_ok=True)
+    rules_csv.write_text(
+        "dataset,class_name,status,reason\n"
+        + "".join(
+            f"{name},*,{'partial' if name in FEDERATED_SETS else 'exhaustive'},a reason\n"
+            for name in SOURCE_BY_NAME
+        )
     )
-    assert manifest is not None
-    tables = read_class_tables(
-        build_dir(layer_dir=layer_dir, build_id=manifest.build_id)
-    )
-    classes = ClassTree.from_tables(
-        classes=tables["classes"], class_edges=tables["class_edges"]
-    )
-    return build_gold(
-        store=lake.store,
-        paths=lake.paths,
-        specs=specs,
-        silver_build_ids=read_silver_build_ids(
-            lake=lake, names=[spec.name for spec in specs]
-        ),
-        class_targets=(
-            classes.map_to_targets() if class_targets is None else class_targets
-        ),
-        classes_build_id=manifest.build_id,
-        target_classes=[
-            GoldClass(class_name=row["class_name"], display_name=row["display_name"])
-            for row in tables["classes"].to_pylist()
-            if row["is_target"]
-        ],
-        code_version=code_version,
-        built_at=built_at,
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(target=config, name="COVERAGE_RULES_CSV", value=rules_csv)
+        materialize_assets(
+            lake=lake,
+            assets=[
+                *(silver_defs.build_silver_asset(name) for name in DATASETS),
+                *(
+                    check
+                    for name in DATASETS
+                    for check in silver_defs.build_silver_checks(name)
+                ),
+                *(build_image_files_asset(source) for source in IMAGE_SOURCES),
+                config.config_coverage_rules,
+                config_settings.config_trust,
+            ],
+        )

@@ -2,32 +2,42 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""The read only HTTP API over gold.
+"""The read only HTTP API over the gold groups.
 
 Start it with `make api`, or in the app image with
 `uvicorn --factory lakehouse_cv.gold_api.app:create_app_from_env`. Nothing here
 authenticates, so keep it on a private network.
 
-Every request reads `_gold.json` again, so a gold build shows up with no restart.
+Every request reads `gold/<group>/_gold.json` again, so a gold build shows up with no
+restart.
 """
 
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from lakehouse_core.lake_store import LakeStore
+from lakehouse_core.manifest_files import read_manifest
+from lakehouse_cv.contract.class_tree import ClassTree
+from lakehouse_cv.contract.deployment_settings import StudioClassSettings
 from lakehouse_cv.contract.manifests import (
+    RELEASE_FORMAT_VERSION,
+    SETTINGS_MANIFEST,
     GoldClass,
-    GoldDataset,
-    GoldManifest,
+    GoldGroupManifest,
     ReleaseManifest,
+    SettingsManifest,
 )
 from lakehouse_cv.gold_api.arrow_responses import build_rows_response
 from lakehouse_cv.gold_api.gold_queries import (
+    IMAGE_VECTORS_NAME,
     GoldTable,
     count_gold_images,
+    find_media_vectors,
+    list_box_classes,
+    map_classes_to_nearest,
+    read_gold_catalog,
     read_gold_page,
 )
 from lakehouse_cv.gold_api.row_filters import (
@@ -37,28 +47,23 @@ from lakehouse_cv.gold_api.row_filters import (
     ImageSelection,
 )
 from lakehouse_cv.settings import CvLakePaths, CvSettings
-from lakehouse_cv.transforms.gold_build import read_gold_manifest
+from lakehouse_cv.transforms.class_tables import read_built_class_tables
 from lakehouse_cv.transforms.gold_release import (
     list_release_numbers,
     read_release_manifest,
 )
-from lakehouse_cv.transforms.layer_builds import read_embeddings_manifest
+from lakehouse_cv.transforms.settings_builds import read_settings_build
 
 VECTOR_TABLES = (GoldTable.EMBEDDINGS, GoldTable.CROP_EMBEDDINGS)
 
 
-class ServedDataset(GoldDataset):
-    # The model of the vectors that the API serves, or None when it serves none.
+class ServedGold(BaseModel):
+    """The current build of every gold group, and the model of the vectors."""
+
+    groups: list[GoldGroupManifest]
+    # The model and the version of the image vectors, or None when none are served.
     embedding_model: str | None
-
-
-class ServedManifest(BaseModel):
-    """The gold manifest, with the model of the vectors of each dataset."""
-
-    build_id: str
-    built_at: datetime
-    code_version: str
-    datasets: list[ServedDataset]
+    embedding_version: str | None
 
 
 def create_app_from_env() -> FastAPI:
@@ -76,17 +81,51 @@ def create_app_from_env() -> FastAPI:
 def create_app(store: LakeStore) -> FastAPI:
     app = FastAPI(title="cv_lakehouse gold")
     paths = CvLakePaths(store.root)
+    # A build of config/classes never changes, so its tree is read once.
+    trees: dict[str, ClassTree] = {}
+    display_names: dict[str, dict[str, str]] = {}
 
-    def read_current_manifest() -> GoldManifest:
-        manifest = read_gold_manifest(paths)
-        if manifest is None:
+    def read_catalog() -> dict[str, GoldGroupManifest]:
+        catalog = read_gold_catalog(paths)
+        if not catalog:
             raise HTTPException(status_code=503, detail="Gold is not materialized.")
-        return manifest
+        return catalog
+
+    def load_classes(build_id: str) -> ClassTree:
+        if build_id not in trees:
+            tables = read_built_class_tables(paths=paths, build_id=build_id)
+            trees[build_id] = ClassTree.from_tables(
+                classes=tables["classes"], class_edges=tables["class_edges"]
+            )
+            display_names[build_id] = {
+                row["class_name"]: row["display_name"]
+                for row in tables["classes"].to_pylist()
+            }
+        return trees[build_id]
+
+    def describe_classes(*, names: list[str], build_ids: set[str]) -> list[GoldClass]:
+        known: dict[str, str] = {}
+        for build_id in sorted(build_ids):
+            load_classes(build_id)
+            known |= display_names[build_id]
+        return [
+            GoldClass(class_name=name, display_name=known.get(name, name))
+            for name in names
+        ]
 
     def read_release(release: int) -> ReleaseManifest:
         if release not in list_release_numbers(paths):
             raise HTTPException(status_code=404, detail=f"No release {release}.")
-        return read_release_manifest(paths=paths, release=release)
+        manifest = read_release_manifest(paths=paths, release=release)
+        if manifest.format_version != RELEASE_FORMAT_VERSION:
+            raise HTTPException(
+                status_code=410,
+                detail=(
+                    f"Release {release} holds the rows before the gold groups, and the "
+                    "API no longer serves them. Name a newer release, or `draft`."
+                ),
+            )
+        return manifest
 
     def resolve_release(row_filter: ImageSelection) -> ReleaseManifest | None:
         """Return the release that holds the val and test rows, or None for gold."""
@@ -108,20 +147,30 @@ def create_app(store: LakeStore) -> FastAPI:
     def respond_with_rows(
         *, table: GoldTable, row_filter: ImageFilter, accept: str | None
     ) -> Response:
-        manifest = read_current_manifest()
+        catalog = read_catalog()
         release = resolve_release(row_filter)
         if release is not None and table in VECTOR_TABLES:
             raise HTTPException(
                 status_code=400,
                 detail="A release holds no vector. Ask for `release=draft`.",
             )
+        class_maps = None
+        if isinstance(row_filter, BoxFilter) and row_filter.collapse_to:
+            class_maps = {
+                group: map_classes_to_nearest(
+                    tree=load_classes(manifest.classes_build_id),
+                    targets=row_filter.collapse_to,
+                )
+                for group, manifest in catalog.items()
+            }
         page = read_gold_page(
             store=store,
             paths=paths,
-            manifest=manifest,
+            catalog=catalog,
             release=release,
             table=table,
             row_filter=row_filter,
+            class_maps=class_maps,
         )
         return build_rows_response(
             rows=page.rows, next_after=page.next_after, accept=accept
@@ -132,22 +181,16 @@ def create_app(store: LakeStore) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/v1/meta")
-    def read_meta() -> ServedManifest:
-        manifest = read_current_manifest()
-        return ServedManifest(
-            **manifest.model_dump(exclude={"datasets"}),
-            datasets=[
-                ServedDataset(
-                    **dataset.model_dump(),
-                    embedding_model=_read_embedding_model(dataset.dataset),
-                )
-                for dataset in manifest.datasets
-            ],
+    def read_meta() -> ServedGold:
+        catalog = read_catalog()
+        vectors = find_media_vectors(paths=paths, name=IMAGE_VECTORS_NAME)
+        return ServedGold(
+            groups=[catalog[group] for group in sorted(catalog)],
+            embedding_model=None if vectors is None else vectors.manifest.embedding_model,
+            embedding_version=(
+                None if vectors is None else vectors.manifest.embedding_version
+            ),
         )
-
-    def _read_embedding_model(name: str) -> str | None:
-        embeddings = read_embeddings_manifest(paths=paths, name=name)
-        return None if embeddings is None else embeddings.embedding_model
 
     @app.get("/v1/releases")
     def list_releases() -> list[ReleaseManifest]:
@@ -161,9 +204,34 @@ def create_app(store: LakeStore) -> FastAPI:
         return read_release(release)
 
     @app.get("/v1/classes")
-    def list_classes() -> list[GoldClass]:
-        manifest = read_gold_manifest(paths)
-        return [] if manifest is None else manifest.target_classes
+    def list_classes(
+        group: Annotated[list[str] | None, Query()] = None,
+    ) -> list[GoldClass]:
+        catalog = {
+            name: manifest
+            for name, manifest in read_gold_catalog(paths).items()
+            if not group or name in group
+        }
+        return describe_classes(
+            names=list_box_classes(store=store, paths=paths, catalog=catalog),
+            build_ids={manifest.classes_build_id for manifest in catalog.values()},
+        )
+
+    @app.get("/v1/studio_classes")
+    def list_studio_classes() -> list[GoldClass]:
+        """The classes that LightlyStudio shows: config/studio, else the targets."""
+        catalog = read_gold_catalog(paths)
+        build_ids = {manifest.classes_build_id for manifest in catalog.values()}
+        names = read_studio_class_names(paths)
+        if names is None:
+            names = sorted(
+                {
+                    target
+                    for build_id in build_ids
+                    for target in load_classes(build_id).targets
+                }
+            )
+        return describe_classes(names=names, build_ids=build_ids)
 
     @app.get("/v1/images")
     def list_images(
@@ -181,7 +249,7 @@ def create_app(store: LakeStore) -> FastAPI:
         count = count_gold_images(
             store=store,
             paths=paths,
-            manifest=read_current_manifest(),
+            catalog=read_catalog(),
             release=resolve_release(selection),
             selection=selection,
         )
@@ -215,3 +283,16 @@ def create_app(store: LakeStore) -> FastAPI:
         )
 
     return app
+
+
+def read_studio_class_names(paths: CvLakePaths) -> list[str] | None:
+    """Return the classes of the current build of config/studio, or None."""
+    layer_dir = paths.config_dir("studio")
+    path = layer_dir / SETTINGS_MANIFEST
+    if not path.exists():
+        return None
+    manifest = read_manifest(path=path, model=SettingsManifest)
+    settings = read_settings_build(
+        layer_dir=layer_dir, build_id=manifest.build_id, model=StudioClassSettings
+    )
+    return settings.classes
