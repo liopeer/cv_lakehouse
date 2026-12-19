@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/liopeer/cv_lakehouse/compare/triton-v0.4.2...triton-v0.5.0) (2026-12-19)
+
+
+### Features
+
+* **triton:** report the preprocessing of the image model ([#96](https://github.com/liopeer/cv_lakehouse/issues/96)) ([2df98e4](https://github.com/liopeer/cv_lakehouse/commit/2df98e432f02b50a84a47f4867829dacbb9d7e4c))
+
 ## [0.4.2](https://github.com/liopeer/cv_lakehouse/compare/triton-v0.4.1...triton-v0.4.2) (2026-10-12)
 
 
