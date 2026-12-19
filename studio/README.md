@@ -32,20 +32,27 @@ has. The logo in the header leads back to the list.
 The sync reads the [gold API](../README.md#the-gold-api) and writes Postgres. It shares
 no code with `cv_lakehouse`.
 
-- A lakehouse dataset of at most 500k images is one LightlyStudio dataset, with the
-  same name. A larger one is split. See [Large datasets](#large-datasets).
-- An image carries the tags `role/<role>` and `split/<split>`.
+- Each gold group is one LightlyStudio dataset, `gold.<group>`, such as `gold.coco`. A
+  group of more than 500k images is split. See [Large datasets](#large-datasets).
+- The labels are the closed list of `/v1/studio_classes`: the classes of `config/studio`
+  in the deployment settings. A box takes the nearest of them up `is_a`, and a box with
+  none of them above it is left out. Without a studio class, the sync writes no box.
+- An image carries the tag `role/<role>`.
 - The boxes are in the annotation collection `lakehouse`.
-- The id of an annotation is its `box_id` in gold, and the id of an image its `image_id`.
-- The MobileCLIP vectors of silver load too, so LightlyStudio embeds nothing.
+- The id of a sample is a digest of the group and the key in gold: the `image_key` of
+  an image, the `box_id` of a box. `lakehouse_sync.loaded_group_box` maps a box sample
+  back to its gold box, and `lakehouse_sync.loaded_image` an image to its `image_key`.
+- The MobileCLIP vectors of the media assets load too, so LightlyStudio embeds nothing.
 - The val and test rows are the draft of gold, not a frozen release, so a curator can
   fix them. The fix reaches the next release.
+- The datasets of the silver sets from before the groups stay, and the sync no longer
+  writes them.
 
 Every run writes every image and every box of gold, and keeps no record of what it
 wrote. It updates a row in place by its id, so a run of the same gold changes nothing.
 
 The lake owns the annotations. A box that gold does not hold is deleted. The lake also
-owns the tags `role/` and `split/`. A tag that a curator adds or removes stays in
+owns the tags `role/`. A tag that a curator adds or removes stays in
 LightlyStudio, and the lake never reads it.
 
 A curator's edit wins until gold holds it:
@@ -53,9 +60,9 @@ A curator's edit wins until gold holds it:
 - Triggers log every write of a curator to a box, in `lakehouse_sync.edit_log`. The
   sync marks its own writes with the setting `lakehouse.origin`, and the triggers skip
   them.
-- `/v1/meta` names the last log entry that gold holds, for each dataset. The sync leaves
-  a box with a later entry: it neither updates nor deletes it, and gold does not bring
-  back a box that a curator deleted.
+- The sync leaves a box with a log entry after the last one that gold holds: it
+  neither updates nor deletes it, and gold does not bring back a box that a curator
+  deleted. Gold holds no edit of a group dataset yet, so every edit there stays.
 - A trigger checks the same rule on every write of the sync, so an edit that lands
   while the sync runs also stays.
 - Gold of another database holds no edit of this one.
@@ -69,15 +76,14 @@ both images from one release.
 
 ## Large datasets
 
-LightlyStudio holds about 1M images per dataset. A lakehouse dataset over
-`CV_LAKEHOUSE_STUDIO_MAX_IMAGES_PER_DATASET` is one LightlyStudio dataset per split,
-such as `open_images.validation`. A split over the cap is one per shard of the gold API,
-such as `open_images.train.2-of-4`.
+LightlyStudio holds about 1M images per dataset. A gold group over
+`CV_LAKEHOUSE_STUDIO_MAX_IMAGES_PER_DATASET` is one LightlyStudio dataset per shard of
+the gold API, such as `gold.open_images.2-of-4`.
 
-The sync counts the images when it first sees a dataset, and stores the plan in
-`lakehouse_sync.studio_dataset`. It never plans that dataset again, so an image never
-moves to another LightlyStudio dataset. The corrections of every part come under the
-lakehouse dataset.
+The sync counts the images when it first sees a group, and stores the plan in
+`lakehouse_sync.studio_group_dataset`. It never plans that group again, so an image
+never moves to another LightlyStudio dataset. The edits of every part come under the
+dataset `gold.<group>`.
 
 ## The export
 

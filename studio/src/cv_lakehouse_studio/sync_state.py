@@ -43,8 +43,28 @@ _STATEMENTS = (
         num_shards integer
     )
     """,
+    # How a gold group maps onto Studio datasets. The sync no longer writes the table
+    # above, which mapped a silver dataset.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.studio_group_dataset (
+        studio_dataset text primary key,
+        gold_group text not null,
+        shard integer,
+        num_shards integer
+    )
+    """,
+    # The gold box of every box sample of a group dataset. Its sample id is a digest
+    # of the group and the box id, so only this table leads back.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.loaded_group_box (
+        sample_id uuid primary key,
+        gold_group text not null,
+        box_id text not null
+    )
+    """,
     # The gold identity of every image that the sync wrote. The export names the image
-    # of an event with it.
+    # of an event with it. An image of a group dataset has the dataset `gold.<group>`,
+    # its role as the split, and its image key as the file name.
     f"""
     create table if not exists {SYNC_SCHEMA}.loaded_image (
         image_id uuid primary key,

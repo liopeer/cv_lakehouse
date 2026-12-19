@@ -30,5 +30,10 @@ def derive_box_id(
     return _render_md5_as_uuid(f"{dataset}/{split}/{file_name}#{source_box_index}")
 
 
+def derive_curated_box_id(*, chain_id: str, studio_box_id: str) -> str:
+    """Name a box of `silver/curated`. A chain is one LightlyStudio database."""
+    return _render_md5_as_uuid(f"curated/{chain_id}/{studio_box_id}")
+
+
 def _render_md5_as_uuid(key: str) -> str:
     return str(UUID(hex=md5(key.encode("utf-8")).hexdigest()))
