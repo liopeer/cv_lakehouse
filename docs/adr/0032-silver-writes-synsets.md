@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0032: Silver writes synsets, and gold collapses them to the target synsets by is_a until the merge
 
-- Status: accepted
+- Status: accepted. Rules 7 to 11 are superseded by 0026.
 - Date: 2026-12-19
 
 ## Context
