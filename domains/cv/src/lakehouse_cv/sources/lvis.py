@@ -12,7 +12,7 @@ The annotations are CC-BY-4.0, and the images keep the Flickr licences of COCO.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Set
 from functools import partial
 
 from labelformat.model.object_detection import ObjectDetectionInput
@@ -23,15 +23,18 @@ from lakehouse_core.published_files import (
     ChecksumKind,
     PublishedFile,
 )
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.sources.base import (
     AnnotationOnlySource,
     BoxAttributeSource,
+    RawCoverage,
     RawImage,
 )
 from lakehouse_cv.sources.coco import SPEC as COCO_SPEC
 from lakehouse_cv.sources.coco_json import (
+    CocoObject,
     RawImageObjectDetectionInput,
     build_raw_box,
     coco_image_path,
@@ -113,7 +116,7 @@ class LvisSource(AnnotationOnlySource, BoxAttributeSource):
         )
 
     def read_raw_images(self, bronze_dir: UPath, split: str) -> Iterator[RawImage]:
-        """Read every image and every box. LVIS has no crowd box.
+        """Read every image, every box and the claims of LVIS. LVIS has no crowd box.
 
         An image of the val split can be in train2017 of COCO, so each file name keeps
         its COCO folder.
@@ -136,7 +139,44 @@ class LvisSource(AnnotationOnlySource, BoxAttributeSource):
                     )
                     for annotation in image_annotations
                 ),
+                coverage=build_lvis_coverage(
+                    image=image,
+                    present_category_ids={
+                        annotation["category_id"] for annotation in image_annotations
+                    },
+                    class_name_by_id=coco_json.class_name_by_id,
+                ),
             )
+
+
+def build_lvis_coverage(
+    *,
+    image: CocoObject,
+    present_category_ids: Set[int],
+    class_name_by_id: Mapping[int, str],
+) -> tuple[RawCoverage, ...]:
+    """Claim what LVIS says per image.
+
+    A category in `neg_category_ids` is absent, and one in
+    `not_exhaustive_category_ids` is partial. LVIS boxes every other category with a
+    box on the image in full.
+    """
+    not_exhaustive = set(image.get("not_exhaustive_category_ids", []))
+    statuses = {
+        **{
+            category_id: CoverageStatus.ABSENT
+            for category_id in image.get("neg_category_ids", [])
+        },
+        **{
+            category_id: CoverageStatus.EXHAUSTIVE
+            for category_id in present_category_ids - not_exhaustive
+        },
+        **{category_id: CoverageStatus.PARTIAL for category_id in not_exhaustive},
+    }
+    return tuple(
+        RawCoverage(source_class=class_name_by_id[category_id], status=status)
+        for category_id, status in sorted(statuses.items())
+    )
 
 
 def _check_split(split: str) -> None:

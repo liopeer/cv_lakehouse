@@ -8,8 +8,8 @@ This is the only large box source for both faces and licence plates whose licenc
 commercial use. Annotations are CC-BY-4.0 and the images are CC-BY-2.0.
 
 Bronze holds every annotation file byte for byte and every image tar, unpacked. The
-readers here use the box CSVs and the images. Everything else waits in bronze for a
-consumer.
+readers here use the box CSVs, the verified image labels and the images. Everything else
+waits in bronze for a consumer.
 """
 
 from __future__ import annotations
@@ -17,10 +17,13 @@ from __future__ import annotations
 import csv
 import json
 from argparse import ArgumentParser
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
 
+import pyarrow as pa
+import pyarrow.csv as pa_csv
 from labelformat.model.bounding_box import BoundingBox, BoundingBoxFormat
 from labelformat.model.category import Category
 from labelformat.model.image import Image
@@ -31,12 +34,14 @@ from labelformat.model.object_detection import (
 )
 from upath import UPath
 
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.split_roles import SplitRole
 from lakehouse_cv.sources.base import (
     BoxAttributeSource,
     BronzeSource,
     RawBox,
+    RawCoverage,
     RawImage,
     read_image_size,
 )
@@ -55,6 +60,12 @@ BOX_CSV_NAME = {
     "train": "oidv6-train-annotations-bbox.csv",
     "validation": "validation-annotations-bbox.csv",
     "test": "test-annotations-bbox.csv",
+}
+# The image labels that annotators verified, on the classes with boxes.
+HUMAN_LABEL_CSV_NAME = {
+    "train": "train-annotations-human-imagelabels-boxable.csv",
+    "validation": "validation-annotations-human-imagelabels-boxable.csv",
+    "test": "test-annotations-human-imagelabels-boxable.csv",
 }
 # The CVDF tars shard the train images by the first hex digit of the image id, into
 # train_0 to train_f. Validation and test each unpack into one folder.
@@ -106,6 +117,7 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
         the box and the flag, and its consumer applies the rule.
         """
         image_root = self.image_root(bronze_dir=bronze_dir, split=split)
+        verified_labels = read_verified_labels(bronze_dir / HUMAN_LABEL_CSV_NAME[split])
         for image_id, rows in read_rows_by_image(
             _annotation_file(bronze_dir=bronze_dir, split=split)
         ):
@@ -114,12 +126,28 @@ class OpenImagesSource(BronzeSource, BoxAttributeSource):
             if not path.exists():
                 continue
             width, height = read_image_size(path)
+            boxes = tuple(
+                _build_raw_box(row=row, width=width, height=height) for row in rows
+            )
             yield RawImage(
                 file_name=file_name,
                 width=width,
                 height=height,
-                boxes=tuple(
-                    _build_raw_box(row=row, width=width, height=height) for row in rows
+                boxes=boxes,
+                coverage=(
+                    *verified_labels.build_coverage(image_id),
+                    *(
+                        RawCoverage(
+                            source_class=source_class, status=CoverageStatus.PARTIAL
+                        )
+                        for source_class in sorted(
+                            {
+                                box.source_class
+                                for box in boxes
+                                if box.attrs["attr_is_group_of"]
+                            }
+                        )
+                    ),
                 ),
             )
 
@@ -216,6 +244,70 @@ def read_rows_by_image(
                 )
             seen.add(image_id)
             yield image_id, list(rows)
+
+
+@dataclass(frozen=True)
+class VerifiedLabels:
+    """The verified image labels of one split, by image.
+
+    The label CSVs are not sorted by ImageID, so they cannot join the box CSV as a
+    stream. Arrow holds them grouped, which is a few hundred MB for train.
+    """
+
+    row_by_image_id: Mapping[str, int]
+    label_names: pa.ListArray
+    confidences: pa.ListArray
+
+    def build_coverage(self, image_id: str) -> Sequence[RawCoverage]:
+        """Claim exhaustive for a verified positive label, absent for a negative one."""
+        row = self.row_by_image_id.get(image_id)
+        if row is None:
+            return ()
+        return tuple(
+            RawCoverage(
+                source_class=label_name,
+                status=(
+                    CoverageStatus.EXHAUSTIVE
+                    if confidence >= POSITIVE_CONFIDENCE
+                    else CoverageStatus.ABSENT
+                ),
+            )
+            for label_name, confidence in zip(
+                self.label_names[row].as_py(),
+                self.confidences[row].as_py(),
+                strict=True,
+            )
+        )
+
+
+# A verified label holds a confidence of 1 when the class is on the image, else 0.
+POSITIVE_CONFIDENCE = 0.5
+
+
+def read_verified_labels(label_file: UPath) -> VerifiedLabels:
+    with label_file.open(mode="rb") as handle:
+        table = pa_csv.read_csv(
+            handle,
+            convert_options=pa_csv.ConvertOptions(
+                include_columns=["ImageID", "LabelName", "Confidence"],
+                column_types={
+                    "ImageID": pa.string(),
+                    "LabelName": pa.string(),
+                    "Confidence": pa.float64(),
+                },
+            ),
+        )
+    grouped = table.group_by("ImageID").aggregate(
+        [("LabelName", "list"), ("Confidence", "list")]
+    )
+    return VerifiedLabels(
+        row_by_image_id={
+            image_id: row
+            for row, image_id in enumerate(grouped.column("ImageID").to_pylist())
+        },
+        label_names=grouped.column("LabelName_list").combine_chunks(),
+        confidences=grouped.column("Confidence_list").combine_chunks(),
+    )
 
 
 def build_image_file_name(split: str, image_id: str) -> str:

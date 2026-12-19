@@ -4,9 +4,10 @@
 #
 """The Parquet schema that silver writes.
 
-Two files per split. One row per image, and one row per box that joins back to it on
-`(dataset, split, file_name)`. A row per box alone would lose an image that carries no
-box, and a detector needs those negatives.
+Three files per split. One row per image, one row per box, and one row per claim of the
+publisher, each joining back to the image on `(dataset, split, file_name)`. A row per
+box alone would lose an image that carries no box, and a detector needs those
+negatives.
 
 The asset `silver/<dataset>_embeddings` writes two more files per split: the
 MobileCLIP vectors, one per image and one per box crop. A vector is 2 KB next to a box
@@ -95,6 +96,19 @@ BOX_SCHEMA = pa.schema(
     ]
 )
 
+# The claims of the publisher per image: what a missing box of a class means there. See
+# ADR 0023 and ADR 0031.
+COVERAGE_SCHEMA = pa.schema(
+    [
+        pa.field(name="dataset", type=pa.string(), nullable=False),
+        pa.field(name="split", type=pa.string(), nullable=False),
+        pa.field(name="file_name", type=pa.string(), nullable=False),
+        pa.field(name="class_name", type=pa.string(), nullable=False),
+        # A value of `CoverageStatus`.
+        pa.field(name="status", type=pa.string(), nullable=False),
+    ]
+)
+
 # A variable length list, not a fixed size one. DuckDB reads a fixed size list as
 # `FLOAT[512]`, and LightlyStudio's `sample_embedding.embedding` column is `FLOAT[]`, so
 # a fixed size list would need a cast on every insert.
@@ -157,6 +171,13 @@ SILVER_TABLES: tuple[TableSpec, ...] = (
         description="One row per box on a synset, flagged boxes included.",
     ),
     TableSpec(
+        name="coverage",
+        layer=Layer.SILVER,
+        schema=COVERAGE_SCHEMA,
+        key=("dataset", "split", "file_name", "class_name"),
+        description="One row per claim of the publisher on an image and a synset.",
+    ),
+    TableSpec(
         name="embeddings",
         layer=Layer.SILVER,
         schema=EMBEDDING_SCHEMA,
@@ -182,6 +203,10 @@ def images_file(build_dir: UPath, split: str) -> UPath:
 
 def boxes_file(build_dir: UPath, split: str) -> UPath:
     return build_dir / "boxes" / f"{split}.parquet"
+
+
+def coverage_file(build_dir: UPath, split: str) -> UPath:
+    return build_dir / "coverage" / f"{split}.parquet"
 
 
 def embeddings_file(build_dir: UPath, split: str) -> UPath:
@@ -223,10 +248,17 @@ class SilverBox:
 
 
 @dataclass(frozen=True)
+class SilverCoverage:
+    class_name: str
+    status: str
+
+
+@dataclass(frozen=True)
 class SilverImage:
-    """One image and the boxes that survived normalisation."""
+    """One image, the boxes that survived normalisation, and the claims on it."""
 
     file_name: str
     width: int
     height: int
     boxes: tuple[SilverBox, ...] = ()
+    coverage: tuple[SilverCoverage, ...] = ()
