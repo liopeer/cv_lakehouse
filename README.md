@@ -89,7 +89,7 @@ gives each layer one job:
 
 The groups `config` and `media` sit beside the layers. `config` holds the classes, the
 coverage rules, the trust and the export specs. `media` holds the image hashes and the
-vectors. Today the class tables are the layer `reference`, and the vectors are in silver.
+vectors. The class tables are in `config` today, and the vectors are still in silver.
 
 ### Why silver is Parquet
 
@@ -478,6 +478,10 @@ SeaweedFS, instead of moto.
 
 ```
 $CV_LAKEHOUSE_ROOT/
+  config/wordnet/              WordNet 3.0, pinned as bronze pins a dataset
+  config/classes/
+    _classes.json                    the current build
+    builds/<id>/<table>.parquet      the classes, their edges and the map of each source
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio
@@ -659,7 +663,7 @@ packages/lakehouse_core/src/lakehouse_core/
   lake_store.py        the root as a UPath, and DuckDB and pyarrow on it
   lake_files.py        move, copy and remove, also on an object store
   parquet_files.py     read and write Parquet at any path of the lake
-  lake_paths.py        the bronze, silver and gold directories under a root
+  lake_paths.py        the directory of each layer and group under a root
   lake_settings.py     the settings every domain shares
   lake_resource.py     the Dagster resource with the lake root
   manifest_files.py    write and read a manifest

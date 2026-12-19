@@ -4,8 +4,12 @@
 #
 """The keys that tie a silver file to its bytes, and each set to its pixel group."""
 
-import pytest
+from pathlib import Path
 
+import pytest
+from upath import UPath
+
+from lakehouse_core.bronze_manifest import BronzeManifest, BronzeMode
 from lakehouse_cv.contract.media_tables import (
     derive_bronze_file_name,
     derive_bronze_prefix,
@@ -48,6 +52,40 @@ def test_a_silver_file_name_is_named_under_its_bronze_copy(
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(argnames="image_source", argvalues=IMAGE_SOURCES)
+@pytest.mark.parametrize(
+    argnames="location", argvalues=["bronze/x", "s3://datasets/x", "/data/x/"]
+)
+def test_every_image_root_of_a_bronze_copy_names_its_files_under_the_copy(
+    tmp_path: Path, image_source: str, location: str
+) -> None:
+    source = SOURCE_BY_NAME[image_source]
+    bronze_dir = UPath(tmp_path)
+    for split in source.spec.splits:
+        source.image_root(bronze_dir=bronze_dir, split=split).mkdir(
+            parents=True, exist_ok=True
+        )
+    base = BronzeManifest(
+        dataset=image_source,
+        mode=BronzeMode.LINK,
+        homepage="",
+        license="",
+        commercial_use=False,
+        path=location,
+    )
+    manifest = source.describe_bronze_copy(bronze_dir=bronze_dir, base=base)
+    assert manifest.splits == list(source.spec.splits)
+    for split in manifest.splits:
+        file_name = derive_bronze_file_name(
+            image_root=manifest.image_roots[split],
+            bronze_path=manifest.path,
+            file_name="a.jpg",
+        )
+        assert bronze_dir / file_name == (
+            source.image_root(bronze_dir=bronze_dir, split=split) / "a.jpg"
+        )
 
 
 def test_an_image_root_outside_the_copy_is_rejected() -> None:
