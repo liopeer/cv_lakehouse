@@ -27,6 +27,7 @@ Its build holds the width and the height of each file, as stored.
 4. Silver reads no image file of such a source. Without a media build, the run fails.
 5. A file that the media build lacks is missing, and silver leaves it out, as before.
 6. A file that Pillow cannot read has no size. Silver leaves it out and counts it.
+7. The silver manifest records both counts. A check warns when a count is above 0.
 
 ## Consequences
 

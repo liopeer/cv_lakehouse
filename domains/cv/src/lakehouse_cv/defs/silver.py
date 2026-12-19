@@ -277,6 +277,12 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 splits=list(bronze.splits),
                 classes_build_id=classes_build_id,
                 image_files_build_id=image_files_build_id,
+                num_images_missing=None
+                if image_sizes is None
+                else image_sizes.num_missing,
+                num_images_unreadable=(
+                    None if image_sizes is None else image_sizes.num_unreadable
+                ),
             ),
         )
         return dg.MaterializeResult(
@@ -319,6 +325,7 @@ def _build_image_size_metadata(image_sizes: MediaImageSizeReader | None) -> dict
     return {
         "num_images_missing": image_sizes.num_missing,
         "num_images_unreadable": image_sizes.num_unreadable,
+        "skipped_image_examples": image_sizes.examples,
     }
 
 
@@ -560,12 +567,38 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
             },
         )
 
+    @dg.asset_check(
+        asset=key,
+        name="images_have_media_sizes",
+        description=(
+            "media/image_files gave a size for every image that the labels name. "
+            "Silver leaves out an image without a size."
+        ),
+    )
+    def _images_have_media_sizes(lake: CvLakeResource) -> dg.AssetCheckResult:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        num_missing = manifest.num_images_missing or 0
+        num_unreadable = manifest.num_images_unreadable or 0
+        return dg.AssetCheckResult(
+            passed=num_missing == 0 and num_unreadable == 0,
+            severity=dg.AssetCheckSeverity.WARN,
+            metadata={
+                "num_images_missing": num_missing,
+                "num_images_unreadable": num_unreadable,
+            },
+        )
+
     return [
         _boxes_are_valid,
         _coverage_is_valid,
         _absent_classes_have_no_box,
         _images_exist,
         _classes_are_mapped,
+        *(
+            [_images_have_media_sizes]
+            if isinstance(SOURCE_BY_NAME[name], ImageSizeSource)
+            else []
+        ),
     ]
 
 

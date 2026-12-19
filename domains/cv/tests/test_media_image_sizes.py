@@ -6,13 +6,15 @@
 
 from pathlib import Path
 
+import dagster as dg
 import pytest
 from upath import UPath
 
 from lakehouse_core.bronze_manifest import BRONZE_MANIFEST
-from lakehouse_core.manifest_files import read_manifest
+from lakehouse_core.manifest_files import read_manifest, write_manifest
 from lakehouse_cv.contract.manifests import (
     MEDIA_MANIFEST,
+    SILVER_MANIFEST,
     CvBronzeManifest,
     MediaManifest,
     build_dir,
@@ -119,6 +121,7 @@ def test_the_media_reader_skips_a_missing_and_an_unreadable_file() -> None:
 
     assert sizes == [(30, 20), None, None]
     assert (reader.num_missing, reader.num_unreadable) == (1, 1)
+    assert reader.examples == ["broken.jpg: unreadable", "gone.jpg: missing"]
 
 
 def test_the_media_reader_rejects_a_file_outside_its_copy() -> None:
@@ -144,8 +147,39 @@ def test_silver_records_the_media_build_that_gave_the_sizes(
     assert wider_face.image_files_build_id == _read_media_build_id(
         lake=lake, name="wider_face"
     )
-    assert (
-        read_silver_manifest(paths=lake.paths, name="coco").image_files_build_id is None
+    assert (wider_face.num_images_missing, wider_face.num_images_unreadable) == (0, 0)
+    coco = read_silver_manifest(paths=lake.paths, name="coco")
+    assert coco.image_files_build_id is None
+    assert coco.num_images_missing is None
+
+
+def test_the_size_check_warns_about_an_image_that_silver_left_out(
+    lake: CvLakeResource, bronze_sources: dict[str, Path]
+) -> None:
+    materialize_inputs(lake=lake, sources=bronze_sources)
+    silver_asset = silver_defs.build_silver_asset("wider_face")
+    (size_check,) = [
+        check
+        for check in silver_defs.build_silver_checks("wider_face")
+        if check.check_key.name == "images_have_media_sizes"
+    ]
+    passed = materialize_assets(lake=lake, assets=[silver_asset, size_check])
+    write_manifest(
+        path=lake.paths.silver_dir("wider_face") / SILVER_MANIFEST,
+        manifest=read_silver_manifest(paths=lake.paths, name="wider_face").model_copy(
+            update={"num_images_missing": 2}
+        ),
+    )
+    # The silver build is whole, so the asset keeps the manifest.
+    warned = materialize_assets(lake=lake, assets=[silver_asset, size_check])
+
+    assert [item.passed for item in passed.get_asset_check_evaluations()] == [True]
+    (evaluation,) = warned.get_asset_check_evaluations()
+    assert not evaluation.passed
+    assert evaluation.severity == dg.AssetCheckSeverity.WARN
+    assert not any(
+        check.check_key.name == "images_have_media_sizes"
+        for check in silver_defs.build_silver_checks("coco")
     )
 
 

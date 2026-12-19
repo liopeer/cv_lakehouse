@@ -18,6 +18,8 @@ from lakehouse_core.lake_store import LakeStore
 from lakehouse_cv.contract.media_tables import image_files_file, media_images_file
 from lakehouse_cv.sources.base import ImageSizeReader
 
+MAX_SKIPPED_EXAMPLES = 10
+
 # A width and a height of null name a file that Pillow cannot read.
 _SIZE_QUERY = """
 select f.file_name, i.width, i.height
@@ -43,6 +45,7 @@ class MediaImageSizeReader(ImageSizeReader):
         self._size_by_file_name = size_by_file_name
         self.num_missing = 0
         self.num_unreadable = 0
+        self.examples: list[str] = []
 
     def read_sizes(self, paths: Sequence[UPath]) -> list[tuple[int, int] | None]:
         return [self._look_up_size(path) for path in paths]
@@ -54,11 +57,17 @@ class MediaImageSizeReader(ImageSizeReader):
         file_name = name.removeprefix(self._prefix)
         if file_name not in self._size_by_file_name:
             self.num_missing += 1
+            self._add_example(f"{file_name}: missing")
             return None
         size = self._size_by_file_name[file_name]
         if size is None:
             self.num_unreadable += 1
+            self._add_example(f"{file_name}: unreadable")
         return size
+
+    def _add_example(self, example: str) -> None:
+        if len(self.examples) < MAX_SKIPPED_EXAMPLES:
+            self.examples.append(example)
 
 
 def read_media_image_sizes(

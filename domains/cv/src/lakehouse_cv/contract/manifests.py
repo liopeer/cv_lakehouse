@@ -150,6 +150,10 @@ class SilverManifest(BuildManifest):
     # The build of media/image_files that gave the image sizes. None for a source
     # that publishes the sizes.
     image_files_build_id: str | None = None
+    # The images that the labels name and that silver leaves out, because the media
+    # build lacks them or has no size for them. None without a media build.
+    num_images_missing: int | None = None
+    num_images_unreadable: int | None = None
 
 
 class CuratedManifest(BuildManifest):
