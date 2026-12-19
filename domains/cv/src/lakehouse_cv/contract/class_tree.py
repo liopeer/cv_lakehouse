@@ -48,19 +48,17 @@ class ClassTree:
             elif edge["relation"] == ClassRelation.PART_OF.value:
                 wholes.setdefault(edge["child"], set()).add(edge["parent"])
         is_a_parents = {child: frozenset(ups) for child, ups in sorted(parents.items())}
-        ancestors: dict[str, frozenset[str]] = {}
-
-        def _collect(name: str) -> frozenset[str]:
-            if name not in ancestors:
-                found: set[str] = set()
-                for parent in is_a_parents.get(name, frozenset()):
-                    found |= {parent, *_collect(parent)}
-                ancestors[name] = frozenset(found)
-            return ancestors[name]
-
         names = frozenset(row["class_name"] for row in rows)
+        ancestors: dict[str, frozenset[str]] = {}
         for name in sorted(names | is_a_parents.keys()):
-            _collect(name)
+            found: set[str] = set()
+            pending = list(is_a_parents.get(name, frozenset()))
+            while pending:
+                parent = pending.pop()
+                if parent not in found:
+                    found.add(parent)
+                    pending.extend(is_a_parents.get(parent, frozenset()))
+            ancestors[name] = frozenset(found - {name})
         return cls(
             names=names,
             targets=frozenset(row["class_name"] for row in rows if row["is_target"]),
