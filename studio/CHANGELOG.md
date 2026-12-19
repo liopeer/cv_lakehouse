@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.7.0...studio-v0.8.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **studio:** export event schema 2 with synsets, supersedes and reviews ([#137](https://github.com/liopeer/cv_lakehouse/issues/137))
+* **studio:** sync silver read-only and gold with its box members ([#136](https://github.com/liopeer/cv_lakehouse/issues/136))
+
+### Features
+
+* **studio:** export event schema 2 with synsets, supersedes and reviews ([#137](https://github.com/liopeer/cv_lakehouse/issues/137)) ([6e7c197](https://github.com/liopeer/cv_lakehouse/commit/6e7c197c0979593002c44e7202a95165b7acd661))
+* **studio:** sync silver read-only and gold with its box members ([#136](https://github.com/liopeer/cv_lakehouse/issues/136)) ([d7bf7fe](https://github.com/liopeer/cv_lakehouse/commit/d7bf7fe0fcd9c47fe80546aa5f5bdaf79068eee9))
+
 ## [0.7.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.6.0...studio-v0.7.0) (2026-12-19)
 
 
