@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.6.0...studio-v0.7.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **studio:** sync one studio dataset per gold group ([#122](https://github.com/liopeer/cv_lakehouse/issues/122))
+
+### Features
+
+* **studio:** sync one studio dataset per gold group ([#122](https://github.com/liopeer/cv_lakehouse/issues/122)) ([e46889a](https://github.com/liopeer/cv_lakehouse/commit/e46889a1d7166179c335bd4dd8989cb8a07f09d1))
+
 ## [0.6.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.5.0...studio-v0.6.0) (2026-12-06)
 
 
