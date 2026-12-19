@@ -28,7 +28,9 @@ from tests.fakes import (
     IMAGE_A,
     IMAGE_B,
     FakeGoldClient,
+    FakeSilverSet,
     derive_key,
+    derive_read_only_sample_id,
     derive_sample_id,
     make_box,
     make_image,
@@ -240,7 +242,7 @@ def test_gold_of_another_database_holds_no_edit_of_this_one() -> None:
 def test_a_sync_over_its_statement_timeout_fails_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def stage_boxes_slowly(*, session: Session, group: str, page: pa.Table) -> None:
+    def stage_boxes_slowly(*, session: Session, namespace: str, page: pa.Table) -> None:
         session.execute(text("select pg_sleep(0.1)"))
 
     monkeypatch.setattr(sync, "stage_boxes", stage_boxes_slowly)
@@ -482,13 +484,17 @@ def test_the_schema_drops_the_record_of_the_last_write() -> None:
         """
     )
     assert [name for (name,) in tables] == [
+        "box_member",
         "edit_log",
         "event_chain",
         "event_file",
         "loaded_group_box",
         "loaded_image",
+        "review_tag",
         "studio_dataset",
         "studio_group_dataset",
+        "studio_read_only_dataset",
+        "view_classes",
     ]
 
 
@@ -521,3 +527,141 @@ def test_every_box_sample_leads_back_to_its_gold_box() -> None:
     assert sorted((str(sample), group, box) for sample, group, box in rows) == sorted(
         [(BOX_1, GROUP, GOLD_BOX_1), (BOX_2, GROUP, GOLD_BOX_2)]
     )
+
+
+def _fetch_members() -> dict[str, list[str]]:
+    rows = _fetch("select sample_id, members from lakehouse_sync.box_member")
+    return {str(sample): list(members) for sample, members in rows}
+
+
+def test_every_box_sample_stores_its_distinct_member_box_ids() -> None:
+    client = FakeGoldClient()
+    client.boxes[0] = make_box(
+        box_id=GOLD_BOX_1,
+        class_name="face",
+        x=10.4,
+        y=20.5,
+        w=30.0,
+        h=40.0,
+        member_ids=[GOLD_BOX_1, 'odd"id', GOLD_BOX_1],
+    )
+
+    _sync(client)
+
+    assert _fetch_members() == {
+        BOX_1: sorted([GOLD_BOX_1, 'odd"id']),
+        BOX_2: [GOLD_BOX_2],
+    }
+
+
+def test_a_box_edited_after_gold_keeps_the_members_that_the_curator_saw() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    curator.move_box(box_id=BOX_1, x=1, y=1, width=5, height=5)
+    client.boxes[0] = {
+        **client.boxes[0],
+        "members": [{"dataset": "set", "box_id": "new-member", "iou": 1.0}],
+    }
+
+    _sync(client)
+
+    assert _fetch_members()[BOX_1] == [GOLD_BOX_1]
+
+
+def test_a_box_that_gold_dropped_loses_its_members() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    client.boxes = client.boxes[:1]
+
+    _sync(client)
+
+    assert set(_fetch_members()) == {BOX_1}
+
+
+def test_a_gold_dataset_stores_its_classes_and_its_review_tag() -> None:
+    _sync(FakeGoldClient())
+
+    assert _fetch("select dataset, class_names from lakehouse_sync.view_classes") == [
+        (DATASET, ["face", "license_plate", "other"])
+    ]
+    ((tag_id, name),) = _fetch(
+        """
+        select tag.tag_id, tag.name from tag
+        join lakehouse_sync.review_tag review using (tag_id)
+        """
+    )
+    assert name == sync.REVIEW_TAG
+    assert _fetch(
+        f"select count(*) from sampletaglinktable where tag_id = '{tag_id}'"
+    ) == [(0,)]
+
+
+def _make_silver_client() -> FakeGoldClient:
+    lvis_image = make_image(
+        file_name="a.jpg", role="train", image_path="bronze/coco/train2017/a.jpg"
+    )
+    return FakeGoldClient(
+        silver_sets={
+            "lvis": FakeSilverSet(
+                images=[lvis_image],
+                boxes=[
+                    make_box(
+                        box_id=GOLD_BOX_1,
+                        class_name="baby.n.01",
+                        x=1.0,
+                        y=2.0,
+                        w=3.0,
+                        h=4.0,
+                        image_key=lvis_image["image_key"],
+                    )
+                ],
+            )
+        }
+    )
+
+
+def test_a_silver_set_syncs_into_its_read_only_dataset() -> None:
+    client = _make_silver_client()
+
+    reports = sync_every_group(
+        client=client, image_base=IMAGE_BASE, read_only_sets=None
+    )
+
+    assert [report.studio_dataset for report in reports] == [DATASET, "lvis_READONLY"]
+    read_only_box = derive_read_only_sample_id(dataset="lvis", key=GOLD_BOX_1)
+    assert read_only_box != BOX_1
+    assert _fetch_boxes()[read_only_box] == ("baby.n.01", 1, 2, 3, 4)
+    assert _fetch(
+        "select dataset, split from lakehouse_sync.loaded_image "
+        "where dataset = 'lvis_READONLY'"
+    ) == [("lvis_READONLY", "train")]
+    # A read-only box takes no vector, no member and no way back to gold.
+    assert _count_vectors(read_only_box) == 0
+    assert read_only_box not in _fetch_members()
+    assert (UUID(read_only_box),) not in _fetch(
+        "select sample_id from lakehouse_sync.loaded_group_box"
+    )
+    assert "silver/lvis/boxes" in client.requested_tables
+
+
+def test_the_settings_limit_the_read_only_sets() -> None:
+    client = _make_silver_client()
+
+    reports = sync_every_group(client=client, image_base=IMAGE_BASE, read_only_sets=[])
+
+    assert [report.studio_dataset for report in reports] == [DATASET]
+
+
+def test_a_read_only_dataset_erases_an_edit_on_the_next_sync() -> None:
+    client = _make_silver_client()
+    sync_every_group(client=client, image_base=IMAGE_BASE, read_only_sets=None)
+    read_only_box = derive_read_only_sample_id(dataset="lvis", key=GOLD_BOX_1)
+    curator.move_box(box_id=read_only_box, x=30, y=30, width=5, height=5)
+    curator.delete_box(BOX_2)
+
+    sync_every_group(client=client, image_base=IMAGE_BASE, read_only_sets=None)
+
+    boxes = _fetch_boxes()
+    assert boxes[read_only_box] == ("baby.n.01", 1, 2, 3, 4)
+    # The gold dataset keeps its edit.
+    assert BOX_2 not in boxes

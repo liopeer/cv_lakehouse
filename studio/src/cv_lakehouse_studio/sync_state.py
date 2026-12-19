@@ -62,6 +62,41 @@ _STATEMENTS = (
         box_id text not null
     )
     """,
+    # How a silver set maps onto its read-only Studio datasets. A row is written once.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.studio_read_only_dataset (
+        studio_dataset text primary key,
+        silver_set text not null,
+        shard integer,
+        num_shards integer
+    )
+    """,
+    # The member box ids of every box sample of a group dataset. The export writes them
+    # in `supersedes`. A box with an edit after gold keeps the members that the curator
+    # saw.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.box_member (
+        sample_id uuid primary key,
+        dataset text not null,
+        members text[] not null
+    )
+    """,
+    # The classes that each dataset shows, by the dataset of `loaded_image`. A review
+    # holds the classes that the curator could see.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.view_classes (
+        dataset text primary key,
+        class_names text[] not null
+    )
+    """,
+    # The tag `lakehouse/reviewed` of each group dataset. A curator links it to an image
+    # to review the image.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.review_tag (
+        tag_id uuid primary key,
+        collection_id uuid not null
+    )
+    """,
     # The gold identity of every image that the sync wrote. The export names the image
     # of an event with it. An image of a group dataset has the dataset `gold.<group>`,
     # its role as the split, and its image key as the file name.
