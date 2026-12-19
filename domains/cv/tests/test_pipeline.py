@@ -42,7 +42,7 @@ from tests.lake_runs import (
     find_embedding_files,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
+    materialize_inputs,
     run_assets,
 )
 
@@ -50,7 +50,7 @@ from tests.lake_runs import (
 def test_bronze_links_instead_of_downloading(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for name in DATASETS:
         bronze_dir = lake.paths.bronze_dir(name)
         manifest = read_manifest(
@@ -94,7 +94,7 @@ def test_bronze_rejects_a_link_to_an_incomplete_copy(
 def test_the_bronze_manifest_lists_every_published_file(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     manifest = read_manifest(
         path=lake.paths.bronze_dir("pp4av") / BRONZE_MANIFEST, model=CvBronzeManifest
     )
@@ -104,7 +104,7 @@ def test_the_bronze_manifest_lists_every_published_file(
 def test_silver_normalizes_every_dataset(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )
@@ -114,7 +114,10 @@ def test_silver_normalizes_every_dataset(
     )
     pp4av = find_silver_files(lake=lake, name="pp4av")
     assert set(manifest.splits) == {"test", "fisheye"}
-    assert classes_of(build_dir=pp4av, split="test") == {"face": 1, "license_plate": 1}
+    assert classes_of(build_dir=pp4av, split="test") == {
+        "face.n.01": 1,
+        "license_plate.n.01": 1,
+    }
 
     wider = find_silver_files(lake=lake, name="wider_face")
     assert num_rows(images_file(build_dir=wider, split="train")) == 3
@@ -128,13 +131,13 @@ def test_silver_normalizes_every_dataset(
     assert "attr_invalid" in attrs_of(build_dir=wider, split="train")
     assert "attr_is_group_of" not in attrs_of(build_dir=wider, split="train")
 
-    # Bronze holds a cat. Silver keeps its box under other, for a consumer to judge.
+    # Bronze holds a cat. Silver keeps its box under its synset.
     open_images = find_silver_files(lake=lake, name="open_images")
     # Three faces: one real, plus the crowd box and the depiction, both flagged.
     assert classes_of(build_dir=open_images, split="validation") == {
-        "face": 3,
-        "license_plate": 1,
-        "other": 1,
+        "face.n.01": 3,
+        "license_plate.n.01": 1,
+        "cat.n.01": 1,
     }
     assert attrs_of(build_dir=open_images, split="validation") == {
         "attr_is_group_of",
@@ -146,7 +149,7 @@ def test_silver_writes_no_embedding(
     embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
     """Silver means the same, whatever the environment."""
-    materialize_bronze_links(lake=embedding_lake, sources=bronze_sources)
+    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
     materialize_assets(
         lake=embedding_lake, assets=[silver_defs.build_silver_asset("wider_face")]
     )
@@ -161,7 +164,7 @@ def test_silver_writes_no_embedding(
 def test_the_embeddings_fail_without_a_server(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("wider_face")])
 
     result = run_assets(
@@ -177,7 +180,7 @@ def test_the_embeddings_fail_without_a_server(
 def test_the_embeddings_cover_every_image_and_every_box(
     embedding_lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=embedding_lake, sources=bronze_sources)
+    materialize_inputs(lake=embedding_lake, sources=bronze_sources)
     materialize_assets(
         lake=embedding_lake,
         assets=[
@@ -238,7 +241,7 @@ def test_a_silver_run_with_an_invalid_box_keeps_the_last_build(
     bronze_sources: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("wider_face")])
     manifest_path = lake.paths.silver_dir("wider_face") / SILVER_MANIFEST
     before = manifest_path.read_text()
@@ -265,7 +268,7 @@ def test_silver_keeps_the_current_build_and_the_one_before(
     bronze_sources: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for version in ("a", "b", "c"):
         monkeypatch.setattr(
             target=silver_defs, name="SILVER_LOGIC_VERSION", value=version
@@ -282,7 +285,7 @@ def test_silver_keeps_the_current_build_and_the_one_before(
 def test_a_silver_run_on_the_same_inputs_writes_nothing(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     first = materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset("wider_face")]
     )
@@ -308,7 +311,7 @@ def test_a_silver_run_on_the_same_inputs_writes_nothing(
 def test_silver_checks_pass(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     for name in DATASETS:
         result = run_assets(
             assets=[
@@ -319,7 +322,7 @@ def test_silver_checks_pass(
         )
         assert result.success
         evaluations = result.get_asset_check_evaluations()
-        assert len(evaluations) == 3
+        assert len(evaluations) == 4
         assert all(evaluation.passed for evaluation in evaluations)
 
 
@@ -329,7 +332,7 @@ def test_silver_of_an_annotation_only_source_reads_the_images_of_coco(
     asset = silver_defs.build_silver_asset("lvis")
     assert dg.AssetKey(["bronze", "coco"]) in asset.dependency_keys
 
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[asset])
     manifest = read_manifest(
         path=lake.paths.silver_dir("lvis") / SILVER_MANIFEST, model=SilverManifest
@@ -343,7 +346,7 @@ def test_silver_of_an_annotation_only_source_reads_the_images_of_coco(
 def test_a_new_bronze_of_coco_makes_a_new_silver_of_lvis(
     lake: CvLakeResource, bronze_sources: dict[str, Path], tmp_path: Path
 ) -> None:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(lake=lake, assets=[silver_defs.build_silver_asset("lvis")])
     first = read_manifest(
         path=lake.paths.silver_dir("lvis") / SILVER_MANIFEST, model=SilverManifest
@@ -372,7 +375,7 @@ def test_silver_writes_parquet_a_plain_reader_can_open(
     lake: CvLakeResource, bronze_sources: dict[str, Path]
 ) -> None:
     """The layer has to be usable without our code, which is the point of Parquet."""
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )

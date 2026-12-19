@@ -86,8 +86,6 @@ SPEC = DatasetSpec(
     commercial_use=True,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={WORD: "text"},
-    default_class="other",
     notes="Every word on Open Images photos, also a word that no one can read.",
 )
 

@@ -106,8 +106,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=("test", "fisheye"),
     split_roles={"test": SplitRole.TEST, "fisheye": SplitRole.TEST},
-    category_map={CLASS_NAMES[0]: "face", CLASS_NAMES[1]: "license_plate"},
-    default_class="other",
     notes="Evaluation benchmark on road driving footage. Never use it for training.",
 )
 

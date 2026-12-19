@@ -11,7 +11,6 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from labelformat.model.category import Category
 from labelformat.model.object_detection import ObjectDetectionInput
 from PIL import Image as PILImage
 from upath import UPath
@@ -19,15 +18,10 @@ from upath import UPath
 from lakehouse_core.bronze_manifest import BronzeManifest
 from lakehouse_core.published_files import PublishedFile
 from lakehouse_core.published_source import Publication, PublishedSource
-from lakehouse_cv.contract.class_registry import CanonicalClass
 from lakehouse_cv.contract.dataset_spec import DatasetSpec
 from lakehouse_cv.contract.manifests import CvBronzeManifest
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
-
-LABELFORMAT_CATEGORIES: list[Category] = [
-    Category(id=member.value, name=member.class_name) for member in CanonicalClass
-]
 
 
 @dataclass(frozen=True)

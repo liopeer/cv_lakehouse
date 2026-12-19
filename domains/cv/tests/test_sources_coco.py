@@ -11,6 +11,7 @@ from lakehouse_cv.sources.base import read_raw_images
 from lakehouse_cv.sources.coco import CocoSource
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 from tests.fixtures import make_coco as _fixture
+from tests.fixtures import read_class_by_source
 
 
 def test_the_fixture_is_a_complete_copy(tmp_path: Path) -> None:
@@ -52,13 +53,12 @@ def test_raw_images_keep_the_crowd_box_and_flag_it(tmp_path: Path) -> None:
     assert images[1].boxes == ()
 
 
-def test_normalization_maps_person_and_the_rest_to_other(tmp_path: Path) -> None:
+def test_normalization_maps_each_category_to_its_synset(tmp_path: Path) -> None:
     source = CocoSource()
     normalizer = RawImageNormalizer(
         dataset=source.spec.name,
         split="train",
-        category_map=source.spec.category_map,
-        default_class=source.spec.default_class,
+        class_by_source=read_class_by_source(source.spec.name),
     )
     images = list(
         normalizer.normalize_to_silver_images(
@@ -66,4 +66,8 @@ def test_normalization_maps_person_and_the_rest_to_other(tmp_path: Path) -> None
         )
     )
 
-    assert [box.class_name for box in images[0].boxes] == ["person", "other", "person"]
+    assert [box.class_name for box in images[0].boxes] == [
+        "person.n.01",
+        "cat.n.01",
+        "person.n.01",
+    ]

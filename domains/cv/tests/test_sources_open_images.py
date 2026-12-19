@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from upath import UPath
 
-from lakehouse_cv.contract.class_registry import CanonicalClass
 from lakehouse_cv.sources.base import read_raw_images
 from lakehouse_cv.sources.open_images import (
     OpenImagesSource,
@@ -16,7 +15,7 @@ from lakehouse_cv.sources.open_images import (
     read_rows_by_image,
 )
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
-from tests.fixtures import OPEN_IMAGES_HEADER, _open_images_row
+from tests.fixtures import OPEN_IMAGES_HEADER, _open_images_row, read_class_by_source
 from tests.fixtures import make_open_images as _fixture
 
 
@@ -87,14 +86,12 @@ def test_read_rows_keeps_the_group_box_and_the_depiction(tmp_path: Path) -> None
     ]
 
 
-def test_silver_keeps_an_unnamed_class_as_other(tmp_path: Path) -> None:
-    """Bronze holds a cat. Silver keeps the box and loses the label."""
+def test_silver_maps_every_mid_to_its_synset(tmp_path: Path) -> None:
     source = OpenImagesSource()
     normalizer = RawImageNormalizer(
         dataset=source.spec.name,
         split="validation",
-        category_map=source.spec.category_map,
-        default_class=source.spec.default_class,
+        class_by_source=read_class_by_source(source.spec.name),
     )
     images = list(
         normalizer.normalize_to_silver_images(
@@ -103,13 +100,15 @@ def test_silver_keeps_an_unnamed_class_as_other(tmp_path: Path) -> None:
             )
         )
     )
-    names = [
-        CanonicalClass(box.class_id).class_name
-        for image in images
-        for box in image.boxes
-    ]
+    names = [box.class_name for image in images for box in image.boxes]
     # The crowd box and the depiction are faces too. Gold is where they drop out.
-    assert names == ["face", "license_plate", "other", "face", "face"]
+    assert names == [
+        "face.n.01",
+        "license_plate.n.01",
+        "cat.n.01",
+        "face.n.01",
+        "face.n.01",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -117,8 +116,13 @@ def test_silver_keeps_an_unnamed_class_as_other(tmp_path: Path) -> None:
     # Man, Woman, Boy and Girl, the children of Person in the class hierarchy.
     argvalues=["/m/04yx4", "/m/03bt1vf", "/m/01bl7v", "/m/05r655"],
 )
-def test_every_child_of_person_maps_to_person(mid: str) -> None:
-    assert OpenImagesSource().spec.category_map[mid] == "person"
+def test_every_child_of_person_maps_below_person(mid: str) -> None:
+    assert read_class_by_source("open_images")[mid] in {
+        "man.n.01",
+        "woman.n.01",
+        "male_child.n.01",
+        "female_child.n.01",
+    }
 
 
 def test_a_train_image_lives_in_the_shard_of_its_first_digit(tmp_path: Path) -> None:

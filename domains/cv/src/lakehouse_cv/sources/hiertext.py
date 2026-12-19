@@ -205,8 +205,6 @@ SPEC = DatasetSpec(
         "validation": SplitRole.VAL,
         "test": SplitRole.TEST,
     },
-    category_map={WORD: "text"},
-    default_class="other",
     notes=(
         "Dense text on Open Images photos at up to 1600 px. A derived label set is "
         "CC-BY-SA-4.0."

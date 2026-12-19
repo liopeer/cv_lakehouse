@@ -57,3 +57,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0022](0022-an-outside-input-is-pinned-where-it-enters.md) | An input from outside the DAG is pinned where it enters |
 | [0023](0023-coverage-says-what-a-missing-box-means.md) | Coverage says what a missing box means |
 | [0031](0031-coverage-rules-and-publisher-claims.md) | Coverage rules name the classes of a set, and silver writes the claims of the publisher as published |
+| [0032](0032-silver-writes-synsets.md) | Silver writes synsets, and gold collapses them to the target synsets by is_a until the merge |

@@ -111,8 +111,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={"person": "person"},
-    default_class="other",
     notes="Everyday scenes. Many persons, at every scale, in crowds and in context.",
 )
 

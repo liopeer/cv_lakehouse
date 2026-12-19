@@ -8,6 +8,7 @@ from lakehouse_cv.sources.base import read_raw_images
 from lakehouse_cv.sources.wider_face import WiderFaceSource
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 from tests.fixtures import make_wider_face as _fixture
+from tests.fixtures import read_class_by_source
 
 
 def test_parses_blocks_and_drops_invalid_boxes(tmp_path: Path) -> None:
@@ -59,8 +60,7 @@ def test_normalization_drops_the_zero_area_box(tmp_path: Path) -> None:
     normalizer = RawImageNormalizer(
         dataset=source.spec.name,
         split="train",
-        category_map=source.spec.category_map,
-        default_class=source.spec.default_class,
+        class_by_source=read_class_by_source(source.spec.name),
     )
     bronze = _fixture(tmp_path)
     counts = [

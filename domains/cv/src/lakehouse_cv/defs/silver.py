@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Silver assets: one dataset, normalised onto the class registry, written as Parquet.
+"""Silver assets: one dataset, normalised onto the synsets, written as Parquet.
 
 A run writes a new build, checks every box, and only then replaces the manifest. A run
 that fails leaves the last good silver as it was.
@@ -12,7 +12,7 @@ that fails leaves the last good silver as it was.
 # postpone its annotations.
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 
 import dagster as dg
 from upath import UPath
@@ -22,12 +22,12 @@ from lakehouse_core.column_schemas import build_table_schema_metadata
 from lakehouse_core.fingerprints import sha256_fingerprint
 from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import read_manifest
-from lakehouse_cv.contract.class_registry import (
-    CanonicalClass,
-    class_registry_sha256_fingerprint,
-)
+from lakehouse_cv.contract.class_tree import ClassTree
+from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
 from lakehouse_cv.contract.manifests import (
+    CLASSES_MANIFEST,
     SILVER_MANIFEST,
+    ClassesManifest,
     CvBronzeManifest,
     SilverManifest,
     build_dir,
@@ -37,19 +37,31 @@ from lakehouse_cv.contract.silver_tables import (
     boxes_file,
     images_file,
 )
+from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
 from lakehouse_cv.defs.corrections import (
     build_corrections_key,
     list_event_paths,
     read_corrections_manifest,
 )
 from lakehouse_cv.defs.resources import CvLakeResource
+from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
 from lakehouse_cv.sources.base import AnnotationOnlySource, read_raw_images
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
-from lakehouse_cv.transforms.correction_overlay import CorrectionOverlay
+from lakehouse_cv.transforms.class_tables import (
+    derive_class_slice_fingerprint,
+    read_built_class_tables,
+    read_class_tables,
+    select_class_by_source,
+)
+from lakehouse_cv.transforms.correction_overlay import (
+    LEGACY_LABEL_CLASSES,
+    CorrectionOverlay,
+)
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     discard_build,
     publish_build,
+    read_build_manifest,
     read_silver_manifest,
     reuse_whole_build,
     silver_build_dir,
@@ -68,19 +80,17 @@ ROW_TABLE_NAMES = ("images", "boxes")
 
 # Bump this when the normalisation rules or the columns change, such as clipping, the
 # drop policy or a new attribute column.
-SILVER_LOGIC_VERSION = "7"
+SILVER_LOGIC_VERSION = "8"
+
+# The source categories that a run names in its metadata, the most frequent first.
+MAX_UNMAPPED_SOURCE_CLASSES = 50
 
 
 def build_silver_asset(name: str) -> dg.AssetsDefinition:
     source = SOURCE_BY_NAME[name]
     spec = source.spec
-    code_version = sha256_fingerprint(
-        [
-            SILVER_LOGIC_VERSION,
-            class_registry_sha256_fingerprint(),
-            spec.category_map_sha256_fingerprint,
-        ]
-    )
+    # The classes are an input, not code: the build id digests the part that it reads.
+    code_version = sha256_fingerprint([SILVER_LOGIC_VERSION])
     # A source that publishes annotations only reads its images in another bronze.
     image_bronze_name = (
         source.image_source_name if isinstance(source, AnnotationOnlySource) else None
@@ -92,13 +102,14 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         deps=[
             *(dg.AssetKey(["bronze", bronze_name]) for bronze_name in bronze_names),
             build_corrections_key(name),
+            CONFIG_CLASSES_KEY,
         ],
         group_name="silver",
         kinds={"silver", "parquet"},
         code_version=code_version,
         description=(
-            f"{name} on the class registry, with the corrections of the curators "
-            "applied, as one images and one boxes Parquet per split. Per box "
+            f"{name} on the synsets of config/classes, with the corrections of the "
+            "curators applied, as one images and one boxes Parquet per split. Per box "
             "`attr_*` columns carry what the source published; "
             "LightlyStudio cannot display them yet."
         ),
@@ -129,11 +140,18 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
             image_roots = {split: image_bronze.path for split in bronze.splits}
         silver_dir = lake.paths.silver_dir(name)
         corrections = read_corrections_manifest(paths=lake.paths, name=name)
+        classes_build_id = read_upstream_build_id(
+            context=context, key=CONFIG_CLASSES_KEY
+        )
+        class_tables = read_built_class_tables(
+            paths=lake.paths, build_id=classes_build_id
+        )
         # Bronze pins every file it names, and an event file never changes, so the
         # manifests name the inputs.
         build_id = derive_build_id(
             [
                 code_version,
+                derive_class_slice_fingerprint(dataset=name, tables=class_tables),
                 *(bronze_path.read_text() for bronze_path in bronze_paths),
                 *(
                     f"{event_file.chain_id}/{event_file.event_file_id}"
@@ -152,12 +170,19 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 metadata={"build_id": build_id, "is_reused": True},
             )
         staged_dir = build_dir(layer_dir=silver_dir, build_id=build_id)
+        classes = ClassTree.from_tables(
+            classes=class_tables["classes"], class_edges=class_tables["class_edges"]
+        )
+        class_by_source = select_class_by_source(
+            dataset=name, source_class_map=class_tables["source_class_map"]
+        )
         overlay = CorrectionOverlay.from_event_files(
             list_event_paths(
                 paths=lake.paths,
                 manifest=corrections,
                 last_event=corrections.last_event,
-            )
+            ),
+            classes=classes,
         )
 
         # Counted by the writer as it streams, not read back off the Parquet. These
@@ -165,12 +190,10 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         # reports what it did, and the manifest describes what the layer is.
         num_images = num_boxes = 0
         dropped_box_reasons = Counter[str]()
+        unmapped_source_classes = Counter[str]()
         for split in bronze.splits:
             normalizer = RawImageNormalizer(
-                dataset=name,
-                split=split,
-                category_map=spec.category_map,
-                default_class=spec.default_class,
+                dataset=name, split=split, class_by_source=class_by_source
             )
             with lake.disk_lease.hold(
                 target=bronze_dir, reason=f"Silver {name} {split}", log=context.log
@@ -196,6 +219,7 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
             num_images += written_images
             num_boxes += written_boxes
             dropped_box_reasons.update(normalizer.dropped_box_reasons)
+            unmapped_source_classes.update(normalizer.unmapped_source_classes)
             context.log.info(
                 f"{split}: {written_images} images, {written_boxes} boxes, "
                 f"{sum(normalizer.dropped_box_reasons.values())} dropped"
@@ -204,7 +228,10 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         dropped_box_reasons.update(overlay.dropped_box_reasons)
 
         problems = find_box_problems(
-            store=lake.store, build_dir=staged_dir, splits=bronze.splits
+            store=lake.store,
+            build_dir=staged_dir,
+            splits=bronze.splits,
+            class_names=classes.names,
         )
         if problems:
             discard_build(layer_dir=silver_dir, build_id=build_id)
@@ -224,6 +251,7 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 image_roots=image_roots,
                 splits=list(bronze.splits),
                 last_event=corrections.last_event,
+                classes_build_id=classes_build_id,
             ),
         )
         return dg.MaterializeResult(
@@ -236,6 +264,7 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 dropped_box_reasons=dropped_box_reasons,
                 num_event_files=len(corrections.event_files),
                 num_corrections_applied=overlay.num_applied,
+                unmapped_source_classes=unmapped_source_classes,
             ),
         )
 
@@ -243,7 +272,7 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
 
 
 def find_box_problems(
-    *, store: LakeStore, build_dir: UPath, splits: Sequence[str]
+    *, store: LakeStore, build_dir: UPath, splits: Sequence[str], class_names: Set[str]
 ) -> list[str]:
     """Check every box with one query per split, rather than a sample."""
     problems: list[str] = []
@@ -254,7 +283,7 @@ def find_box_problems(
                 parameters={
                     "boxes": str(boxes_file(build_dir=build_dir, split=split)),
                     "images": str(images_file(build_dir=build_dir, split=split)),
-                    "ids": [member.value for member in CanonicalClass],
+                    "class_names": sorted(class_names),
                     "tolerance": EDGE_TOLERANCE_PIXELS,
                 },
             ).fetchall()
@@ -273,6 +302,7 @@ def _build_run_metadata(
     dropped_box_reasons: Mapping[str, int],
     num_event_files: int,
     num_corrections_applied: int,
+    unmapped_source_classes: Counter[str],
 ) -> dict:
     """What this run did, for the Dagster UI. Not persisted beside the data."""
     return {
@@ -284,7 +314,26 @@ def _build_run_metadata(
         "dropped_reasons": dg.MetadataValue.json(dict(dropped_box_reasons)),
         "num_event_files": num_event_files,
         "num_corrections_applied": num_corrections_applied,
+        "unmapped_source_classes": dg.MetadataValue.json(
+            dict(unmapped_source_classes.most_common(MAX_UNMAPPED_SOURCE_CLASSES))
+        ),
     }
+
+
+def read_current_class_tree(lake: CvLakeResource) -> ClassTree:
+    """Return the classes that `config/classes` names now. A check reads these."""
+    layer_dir = lake.paths.config_dir("classes")
+    manifest = read_build_manifest(
+        path=layer_dir / CLASSES_MANIFEST, model=ClassesManifest
+    )
+    if manifest is None:
+        raise dg.Failure(description="config/classes has no build. Materialize it.")
+    tables = read_class_tables(
+        build_dir(layer_dir=layer_dir, build_id=manifest.build_id)
+    )
+    return ClassTree.from_tables(
+        classes=tables["classes"], class_edges=tables["class_edges"]
+    )
 
 
 def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
@@ -305,6 +354,7 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
             store=lake.store,
             build_dir=silver_build_dir(paths=lake.paths, manifest=manifest),
             splits=manifest.splits,
+            class_names=read_current_class_tree(lake).names,
         )
         return dg.AssetCheckResult(
             passed=not problems,
@@ -353,14 +403,14 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
         name="corrections_are_applied",
         description=(
             "Every edited box that is no tombstone is in silver, and every label of a "
-            "curator is a class of the registry."
+            "curator is a class of config/classes or a label from before the synsets."
         ),
     )
     def _corrections_are_applied(lake: CvLakeResource) -> dg.AssetCheckResult:
         """Report what the overlay could not apply as the curator meant it.
 
         Neither case fails the run. A box with an unknown label is in silver as
-        `other`, and an event with no box changes nothing.
+        `other.n.01`, and an event with no box changes nothing.
         """
         manifest = read_silver_manifest(paths=lake.paths, name=name)
         folded = list_event_paths(
@@ -386,7 +436,10 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
                 query=_UNKNOWN_LABEL_QUERY,
                 parameters={
                     "events": parameters["events"],
-                    "names": sorted(CanonicalClass.all_class_names()),
+                    "names": sorted(
+                        read_current_class_tree(lake).names
+                        | LEGACY_LABEL_CLASSES.keys()
+                    ),
                 },
             ).fetchall()
         return dg.AssetCheckResult(
@@ -400,7 +453,45 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
             },
         )
 
-    return [_boxes_are_valid, _images_exist, _corrections_are_applied]
+    @dg.asset_check(
+        asset=key,
+        name="classes_are_mapped",
+        description=(
+            "Every source category maps to a synset. A box of an unmapped category is "
+            "in silver as other.n.01."
+        ),
+    )
+    def _classes_are_mapped(lake: CvLakeResource) -> dg.AssetCheckResult:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        with lake.store.duckdb() as connection:
+            unmapped = connection.execute(
+                query=_UNMAPPED_SOURCE_CLASS_QUERY,
+                parameters={
+                    "boxes": str(
+                        silver_build_dir(paths=lake.paths, manifest=manifest)
+                        / "boxes"
+                        / "*.parquet"
+                    ),
+                    "fallback": FALLBACK_CLASS_NAME,
+                    "limit": MAX_UNMAPPED_SOURCE_CLASSES,
+                },
+            ).fetchall()
+        return dg.AssetCheckResult(
+            passed=not unmapped,
+            severity=dg.AssetCheckSeverity.WARN,
+            metadata={
+                "unmapped_source_classes": dg.MetadataValue.json(
+                    {source_class: count for source_class, count in unmapped}
+                )
+            },
+        )
+
+    return [
+        _boxes_are_valid,
+        _images_exist,
+        _corrections_are_applied,
+        _classes_are_mapped,
+    ]
 
 
 _IMAGE_NAME_QUERY = "select file_name from read_parquet($path) order by file_name"
@@ -413,7 +504,7 @@ with joined as (
     select
         b.file_name,
         count(*) over (partition by b.box_id) as box_id_count,
-        b.class_id,
+        b.class_name,
         b.x,
         b.y,
         b.w,
@@ -429,7 +520,8 @@ judged as (
         case
             when width is null then 'no image row'
             when box_id_count > 1 then 'repeated box id'
-            when not list_contains($ids, class_id) then 'unknown class ' || class_id
+            when not list_contains($class_names, class_name)
+                then 'unknown class ' || class_name
             when w <= 0 or h <= 0 then 'zero area box'
             when x < -$tolerance or y < -$tolerance
                 then 'box starts outside the image'
@@ -461,6 +553,15 @@ from latest e
 left join read_parquet($boxes) b on b.box_id = e.box_id
 where not e.is_deleted and b.box_id is null
 order by e.box_id
+"""
+
+_UNMAPPED_SOURCE_CLASS_QUERY = """
+select source_class, count(*) as num_boxes
+from read_parquet($boxes)
+where class_name = $fallback and origin = 'source'
+group by source_class
+order by num_boxes desc, source_class
+limit $limit
 """
 
 _UNKNOWN_LABEL_QUERY = """

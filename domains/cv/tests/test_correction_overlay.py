@@ -4,15 +4,19 @@
 #
 """Fold the event files of the curators in silver, on the fixture lake."""
 
+import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 
 import dagster as dg
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.box_identity import derive_box_id
+from lakehouse_cv.contract.class_tree import ClassTree
+from lakehouse_cv.contract.config_tables import CLASS_EDGE_SCHEMA, CLASS_SCHEMA
 from lakehouse_cv.contract.correction_actions import CorrectionAction
 from lakehouse_cv.contract.gold_tables import gold_boxes_file
 from lakehouse_cv.contract.manifests import SILVER_MANIFEST, SilverManifest
@@ -33,14 +37,14 @@ from lakehouse_cv.transforms.correction_overlay import (
     Correction,
     CorrectionOverlay,
     fold_event,
+    resolve_label_class,
 )
-from lakehouse_cv.transforms.gold_build import build_gold
 from tests.export_fakes import EXPORT_URL, FakeExportServer
 from tests.lake_runs import (
+    build_fixture_gold,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
-    read_silver_build_ids,
+    materialize_inputs,
 )
 
 DATASET = "wider_face"
@@ -108,7 +112,7 @@ def export_lake(
         request_timeout_seconds=lake.request_timeout_seconds,
         studio_export_url=EXPORT_URL,
     )
-    materialize_bronze_links(lake=export_lake, sources=bronze_sources)
+    materialize_inputs(lake=export_lake, sources=bronze_sources)
     return export_lake, server
 
 
@@ -170,7 +174,7 @@ def test_a_relabelled_box_keeps_its_exact_coordinates(
     result = _build_silver(export_lake=export_lake, rows=rows)
 
     face = _read_train_boxes(export_lake[0])[FACE]
-    assert (face["class_name"], face["source_class"]) == ("head", "face")
+    assert (face["class_name"], face["source_class"]) == ("head.n.01", "face")
     assert (face["x"], face["y"], face["w"], face["h"]) == (10.0, 20.0, 30.0, 40.0)
     assert (face["is_class_corrected"], face["is_geometry_corrected"]) == (True, False)
     assert face["origin"] == BoxOrigin.SOURCE
@@ -186,7 +190,7 @@ def test_a_moved_box_takes_the_pixels_of_the_curator(
     face = _read_train_boxes(export_lake[0])[FACE]
     assert (face["x"], face["y"], face["w"], face["h"]) == (12.0, 22.0, 33.0, 44.0)
     assert (face["is_class_corrected"], face["is_geometry_corrected"]) == (False, True)
-    assert face["class_name"] == "face"
+    assert face["class_name"] == "face.n.01"
     # WIDER FACE grades the face, and a move does not lose the grades.
     assert face["attr_invalid"] is False
 
@@ -223,7 +227,10 @@ def test_a_drawn_box_joins_its_image_under_the_id_of_lightly_studio(
 
     drawn = _read_train_boxes(export_lake[0])[DRAWN]
     assert drawn["file_name"] == HANDSHAKING
-    assert (drawn["class_name"], drawn["origin"]) == ("license_plate", BoxOrigin.STUDIO)
+    assert (drawn["class_name"], drawn["origin"]) == (
+        "license_plate.n.01",
+        BoxOrigin.STUDIO,
+    )
     # The image is 200 wide, so the box is clipped as a source box is.
     assert (drawn["x"], drawn["w"]) == (190.0, 10.0)
     assert drawn["attr_invalid"] is None
@@ -237,7 +244,7 @@ def test_an_unknown_label_lands_as_other_and_the_check_names_it(
     result = _build_silver(export_lake=export_lake, rows=rows)
 
     face = _read_train_boxes(export_lake[0])[FACE]
-    assert (face["class_name"], face["source_class"]) == ("other", "Dog")
+    assert (face["class_name"], face["source_class"]) == ("other.n.01", "Dog")
     check = _read_check(result)
     assert not check.passed
     assert check.metadata["unknown_labels"].value == ["Dog"]
@@ -262,7 +269,7 @@ def test_the_latest_event_of_a_box_wins(
     _build_silver(export_lake=export_lake, rows=[_tombstone(FACE)])
     _build_silver(export_lake=export_lake, rows=[_event(FACE, label_name="head")])
 
-    assert _read_train_boxes(export_lake[0])[FACE]["class_name"] == "head"
+    assert _read_train_boxes(export_lake[0])[FACE]["class_name"] == "head.n.01"
     manifest = read_manifest(
         path=export_lake[0].paths.silver_dir(DATASET) / SILVER_MANIFEST,
         model=SilverManifest,
@@ -279,7 +286,7 @@ def test_an_event_that_equals_the_source_changes_nothing(
     result = _build_silver(export_lake=export_lake, rows=[_event(FACE)])
 
     face = _read_train_boxes(export_lake[0])[FACE]
-    assert (face["class_name"], face["is_class_corrected"]) == ("face", False)
+    assert (face["class_name"], face["is_class_corrected"]) == ("face.n.01", False)
     materialization = result.asset_materializations_for_node("silver__wider_face")[0]
     assert materialization.metadata["num_corrections_applied"].value == 0
 
@@ -313,13 +320,9 @@ def test_gold_carries_what_a_curator_changed(
     ]
     _build_silver(export_lake=export_lake, rows=rows)
     lake = export_lake[0]
-    build = build_gold(
-        store=lake.store,
-        paths=lake.paths,
+    build = build_fixture_gold(
+        lake=lake,
         specs=[SOURCE_BY_NAME[DATASET].spec],
-        silver_build_ids=read_silver_build_ids(
-            lake=lake, names=[spec.name for spec in [SOURCE_BY_NAME[DATASET].spec]]
-        ),
         code_version="test",
         built_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
@@ -333,15 +336,41 @@ def test_gold_carries_what_a_curator_changed(
     ).to_pylist()
     by_id = {row["box_id"]: row for row in gold}
     assert (by_id[FACE]["class_name"], by_id[FACE]["is_class_corrected"]) == (
-        "head",
+        "head.n.01",
         True,
     )
     assert by_id[DRAWN]["origin"] == BoxOrigin.STUDIO
 
 
+def _classes() -> ClassTree:
+    names = ["face.n.01", "head.n.01", "person.n.01", "man.n.01", "other.n.01"]
+    return ClassTree.from_tables(
+        classes=pa.Table.from_pylist(
+            mapping=[
+                {
+                    "class_name": name,
+                    "display_name": name,
+                    "description": name,
+                    "origin": "wordnet",
+                    "is_target": name != "man.n.01",
+                }
+                for name in names
+            ],
+            schema=CLASS_SCHEMA,
+        ),
+        class_edges=pa.Table.from_pylist(
+            mapping=[
+                {"child": "man.n.01", "parent": "person.n.01", "relation": "is_a"}
+            ],
+            schema=CLASS_EDGE_SCHEMA,
+        ),
+    )
+
+
 def test_the_overlay_drops_a_box_that_a_move_leaves_no_area() -> None:
     overlay = CorrectionOverlay(
-        [
+        classes=_classes(),
+        events=[
             BoxEvent(
                 split="train",
                 file_name="a.jpg",
@@ -350,7 +379,7 @@ def test_the_overlay_drops_a_box_that_a_move_leaves_no_area() -> None:
                 label_name="face",
                 geometry=(500.0, 500.0, 10.0, 10.0),
             )
-        ]
+        ],
     )
     image = SilverImage(
         file_name="a.jpg",
@@ -360,8 +389,7 @@ def test_the_overlay_drops_a_box_that_a_move_leaves_no_area() -> None:
             SilverBox(
                 box_id="box",
                 box_index=0,
-                class_id=0,
-                class_name="face",
+                class_name="face.n.01",
                 source_class="face",
                 x=1.0,
                 y=1.0,
@@ -380,8 +408,7 @@ def test_the_overlay_drops_a_box_that_a_move_leaves_no_area() -> None:
 _SOURCE = SilverBox(
     box_id="box",
     box_index=0,
-    class_id=0,
-    class_name="face",
+    class_name="face.n.01",
     source_class="face",
     x=10.4,
     y=20.5,
@@ -398,6 +425,7 @@ def _box_event(
 
 
 _TOMBSTONE = BoxEvent(**_KEYS, is_deleted=True, label_name=None, geometry=None)
+_MAN = dataclasses.replace(_SOURCE, class_name="man.n.01", source_class="man")
 
 
 @pytest.mark.parametrize(
@@ -464,9 +492,53 @@ _TOMBSTONE = BoxEvent(**_KEYS, is_deleted=True, label_name=None, geometry=None)
         pytest.param(
             _TOMBSTONE, None, None, id="a drawn box that a curator deleted again"
         ),
+        pytest.param(
+            _box_event(label_name="face.n.01", geometry=(10.0, 21.0, 30.0, 40.0)),
+            _SOURCE,
+            None,
+            id="the synset of the box",
+        ),
+        pytest.param(
+            _box_event(label_name="person.n.01", geometry=(10.0, 21.0, 30.0, 40.0)),
+            _MAN,
+            None,
+            id="an is_a ancestor of the class, as gold shows it",
+        ),
+        pytest.param(
+            _box_event(label_name="person", geometry=(10.0, 21.0, 30.0, 40.0)),
+            _MAN,
+            None,
+            id="a legacy label of an is_a ancestor",
+        ),
+        pytest.param(
+            _box_event(label_name="man.n.01", geometry=(10.0, 21.0, 30.0, 40.0)),
+            dataclasses.replace(_MAN, class_name="person.n.01"),
+            Correction(
+                **_KEYS,
+                action=CorrectionAction.UPDATE,
+                label_name="man.n.01",
+                geometry=None,
+            ),
+            id="a finer class is a change",
+        ),
     ],
 )
 def test_an_event_folds_over_its_source_box(
     event: BoxEvent, source: SilverBox | None, expected: Correction | None
 ) -> None:
-    assert fold_event(event=event, source=source) == expected
+    assert fold_event(event=event, source=source, classes=_classes()) == expected
+
+
+@pytest.mark.parametrize(
+    argnames=("label_name", "class_name"),
+    argvalues=[
+        ("face.n.01", "face.n.01"),
+        ("Face.N.01", "face.n.01"),
+        ("face", "face.n.01"),
+        ("text", "word.n.01"),
+        ("other", "other.n.01"),
+        ("dog", None),
+    ],
+)
+def test_a_label_resolves_to_a_synset(label_name: str, class_name: str | None) -> None:
+    assert resolve_label_class(label_name=label_name, classes=_classes()) == class_name

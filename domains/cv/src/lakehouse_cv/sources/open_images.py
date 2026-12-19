@@ -42,22 +42,6 @@ from lakehouse_cv.sources.base import (
 )
 from lakehouse_cv.sources.open_images_files import OPEN_IMAGES_FILES
 
-# Open Images labels a box with a Freebase id. These are the ids the class registry
-# names.
-# Every other class falls to the default, so bronze keeps it and silver keeps the box.
-# An annotator labels a box with the most specific class, so a person is often a Man,
-# a Woman, a Boy or a Girl. bbox_labels_600_hierarchy.json puts these four under Person.
-FREEBASE_MID_TO_CLASS_NAME = {
-    "/m/0dzct": "face",
-    "/m/01jfm_": "license_plate",
-    "/m/04hgtk": "head",
-    "/m/01g317": "person",
-    "/m/04yx4": "person",
-    "/m/03bt1vf": "person",
-    "/m/01bl7v": "person",
-    "/m/05r655": "person",
-}
-
 
 def freebase_category(mid: str) -> Category:
     """Name a bronze category by its Freebase id.
@@ -87,8 +71,6 @@ SPEC = DatasetSpec(
         "validation": SplitRole.VAL,
         "test": SplitRole.TEST,
     },
-    category_map=FREEBASE_MID_TO_CLASS_NAME,
-    default_class="other",
     notes="Web photography. The only commercially usable source for both classes.",
 )
 
@@ -160,7 +142,8 @@ class OpenImagesObjectDetectionInput(ObjectDetectionInput):
         raise NotImplementedError
 
     def get_categories(self) -> Iterable[Category]:
-        return (freebase_category(mid) for mid in FREEBASE_MID_TO_CLASS_NAME)
+        # A category is a Freebase id that a row names. Listing them reads the CSV.
+        return ()
 
     def get_images(self) -> Iterable[Image]:
         for label in self.get_labels():
