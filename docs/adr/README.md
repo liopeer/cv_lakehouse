@@ -52,3 +52,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0017](0017-an-equal-eval-release-is-skipped.md) | An eval release with the files of the last one is skipped |
 | [0018](0018-gold-holds-the-target-classes.md) | Gold holds only the target classes |
 | [0019](0019-classes-are-reference-tables.md) | The classes are reference tables |
+| [0020](0020-classes-are-wordnet-synsets.md) | The classes are WordNet synsets |

@@ -2,18 +2,22 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""The reference asset: the CSV files of the classes, checked, as Parquet.
+"""The reference assets: WordNet as published, and the class tables built on it.
 
-The CSV files are in the image of the code location, so they are a part of the code
-version. A change to a file marks this asset stale, and its new build marks every
-reader stale. See ADR 0019.
+The decision CSV files are in the image of the code location, so they are a part of the
+code version. WordNet and the bronze of LVIS and Open Images are inputs, and their
+manifests name the build. See ADR 0019 and ADR 0020.
 """
 
 import dagster as dg
 
+from lakehouse_core.bronze_asset import build_bronze_asset
+from lakehouse_core.bronze_manifest import BRONZE_MANIFEST, BronzeManifest
 from lakehouse_core.column_schemas import build_table_schema_metadata
 from lakehouse_core.fingerprints import sha256_fingerprint
+from lakehouse_core.manifest_files import read_manifest
 from lakehouse_core.parquet_files import open_parquet_writer
+from lakehouse_core.table_spec import Layer
 from lakehouse_cv.contract.manifests import (
     REFERENCE_MANIFEST,
     ReferenceManifest,
@@ -24,11 +28,20 @@ from lakehouse_cv.contract.reference_tables import (
     reference_table_file,
 )
 from lakehouse_cv.defs.resources import CvLakeResource
+from lakehouse_cv.sources.lvis import read_lvis_synsets
+from lakehouse_cv.sources.open_images import read_open_images_groups
+from lakehouse_cv.sources.wordnet import (
+    WordNetSource,
+    read_noun_synsets,
+    wordnet_dict_dir,
+)
 from lakehouse_cv.transforms.class_tables import (
     REFERENCE_CSV_DIR,
+    ClassDecisions,
+    SourceCategories,
+    build_reference_tables,
     find_reference_problems,
-    read_reference_csv_texts,
-    read_reference_tables,
+    read_decision_csv_texts,
 )
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
@@ -36,40 +49,52 @@ from lakehouse_cv.transforms.layer_builds import (
     reuse_whole_build,
 )
 
-REFERENCE_LOGIC_VERSION = "1"
+REFERENCE_LOGIC_VERSION = "2"
 
 REFERENCE_CLASSES_KEY = dg.AssetKey(["reference", "classes"])
+WORDNET_KEY = dg.AssetKey(["reference", "wordnet"])
+# The bronze whose category lists name classes.
+CATEGORY_BRONZE_NAMES = ("lvis", "open_images")
+
+reference_wordnet = build_bronze_asset(source=WordNetSource(), layer=Layer.REFERENCE)
 
 
 def derive_reference_code_version() -> str:
     return sha256_fingerprint(
-        [REFERENCE_LOGIC_VERSION, *read_reference_csv_texts(REFERENCE_CSV_DIR)]
+        [REFERENCE_LOGIC_VERSION, *read_decision_csv_texts(REFERENCE_CSV_DIR)]
     )
 
 
 @dg.asset(
     key=REFERENCE_CLASSES_KEY,
+    deps=[
+        WORDNET_KEY,
+        *(dg.AssetKey(["bronze", name]) for name in CATEGORY_BRONZE_NAMES),
+    ],
     group_name="reference",
     kinds={"reference", "parquet"},
     code_version=derive_reference_code_version(),
     description=(
-        "The classes, their is_a and part_of edges, and the class of each source "
-        "category, from the CSV files in git."
+        "The classes as WordNet synsets, their is_a, part_of and grouped_in edges, "
+        "and the class of each source category."
     ),
     metadata=build_table_schema_metadata(REFERENCE_TABLES),
 )
 def reference_classes(
     context: dg.AssetExecutionContext, lake: CvLakeResource
 ) -> dg.MaterializeResult:
-    tables = read_reference_tables(REFERENCE_CSV_DIR)
-    problems = find_reference_problems(tables)
-    if problems:
-        raise dg.Failure(
-            description=f"The reference CSV files hold {len(problems)} problems.",
-            metadata={"problems": problems},
-        )
+    manifest_paths = {
+        "wordnet": lake.paths.reference_dir("wordnet") / BRONZE_MANIFEST,
+        **{
+            name: lake.paths.bronze_dir(name) / BRONZE_MANIFEST
+            for name in CATEGORY_BRONZE_NAMES
+        },
+    }
     code_version = derive_reference_code_version()
-    build_id = derive_build_id([code_version])
+    # Bronze pins every file it names, so the manifests name the inputs.
+    build_id = derive_build_id(
+        [code_version, *(path.read_text() for path in manifest_paths.values())]
+    )
     layer_dir = lake.paths.reference_dir("classes")
     manifest_path = layer_dir / REFERENCE_MANIFEST
     if reuse_whole_build(
@@ -79,6 +104,28 @@ def reference_classes(
         return dg.MaterializeResult(
             data_version=dg.DataVersion(build_id),
             metadata={"build_id": build_id, "is_reused": True},
+        )
+    copy_dirs = {
+        name: lake.store.resolve(read_manifest(path=path, model=BronzeManifest).path)
+        for name, path in manifest_paths.items()
+    }
+    wordnet = read_noun_synsets(wordnet_dict_dir(copy_dirs["wordnet"]))
+    decisions = ClassDecisions.read_csv_files(REFERENCE_CSV_DIR)
+    tables = build_reference_tables(
+        wordnet=wordnet,
+        decisions=decisions,
+        categories=SourceCategories(
+            lvis_synsets=read_lvis_synsets(copy_dirs["lvis"]),
+            open_images_groups=read_open_images_groups(copy_dirs["open_images"]),
+        ),
+    )
+    problems = find_reference_problems(
+        tables=tables, decisions=decisions, wordnet=wordnet
+    )
+    if problems:
+        raise dg.Failure(
+            description=f"The reference tables hold {len(problems)} problems.",
+            metadata={"problems": problems[:50]},
         )
     staged_dir = build_dir(layer_dir=layer_dir, build_id=build_id)
     for name, table in tables.items():
@@ -103,4 +150,4 @@ def reference_classes(
     )
 
 
-defs = dg.Definitions(assets=[reference_classes])
+defs = dg.Definitions(assets=[reference_wordnet, reference_classes])

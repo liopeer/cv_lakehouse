@@ -16,6 +16,7 @@ from argparse import ArgumentParser
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import takewhile
 from typing import Any
 
 import ijson
@@ -63,6 +64,17 @@ def read_coco_json(
         images=images,
         annotations_by_image_id=dict(annotations_by_image_id),
     )
+
+
+def read_coco_categories(annotation_file: UPath) -> list[CocoObject]:
+    # LVIS writes its categories before 200 MB of annotations, so the parse stops at
+    # their end.
+    with annotation_file.open(mode="rb") as handle:
+        events = takewhile(
+            lambda event: event[:2] != ("categories", "end_array"),
+            ijson.parse(handle, use_float=True),
+        )
+        return list(ijson.items(events, "categories.item"))
 
 
 def coco_image_path(image: CocoObject) -> str:

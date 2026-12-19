@@ -1,0 +1,33 @@
+class_name,display_name,description,parent
+bathroom_accessory.n.01,bathroom accessory,An Open Images class: Bathroom accessory,accessory.n.02
+bicycle_helmet.n.01,bicycle helmet,An Open Images class: Bicycle helmet,helmet.n.02
+cake_stand.n.01,cake stand,An Open Images class: Cake stand,stand.n.04
+cat_furniture.n.01,cat furniture,An Open Images class: Cat furniture,furniture.n.01
+ceiling_fan.n.01,ceiling fan,An Open Images class: Ceiling fan,electric_fan.n.01
+cooking_spray.n.01,cooking spray,An Open Images class: Cooking spray,aerosol.n.02
+corded_phone.n.01,corded phone,An Open Images class: Corded phone,telephone.n.01
+dog_bed.n.01,dog bed,An Open Images class: Dog bed,furniture.n.01
+facial_tissue_holder.n.01,facial tissue holder,An Open Images class: Facial tissue holder,holder.n.01
+hand_dryer.n.01,hand dryer,An Open Images class: Hand dryer,dryer.n.01
+high_heels.n.01,high heels,An Open Images class: High heels,shoe.n.01
+hiking_equipment.n.01,hiking equipment,An Open Images class: Hiking equipment,equipment.n.01
+humidifier.n.01,humidifier,An Open Images class: Humidifier,home_appliance.n.01
+indoor_rower.n.01,indoor rower,An Open Images class: Indoor rower,exercise_device.n.01
+kitchen_and_dining_room_table.n.01,kitchen & dining room table,An Open Images class: Kitchen & dining room table,table.n.02
+kitchen_knife.n.01,kitchen knife,An Open Images class: Kitchen knife,knife.n.01
+land_vehicle.n.01,land vehicle,An Open Images class: Land vehicle,vehicle.n.01
+light_switch.n.01,light switch,An Open Images class: Light switch,switch.n.01
+marine_invertebrate.n.01,marine invertebrates,An Open Images class: Marine invertebrates,invertebrate.n.01
+marine_mammal.n.01,marine mammal,An Open Images class: Marine mammal,placental.n.01
+nightstand.n.01,nightstand,An Open Images class: Nightstand,table.n.02
+office_supplies.n.01,office supplies,An Open Images class: Office supplies,equipment.n.01
+other.n.01,other,A source category that no class names,entity.n.01
+pizza_cutter.n.01,pizza cutter,An Open Images class: Pizza cutter,cutter.n.06
+power_plugs_and_sockets.n.01,power plugs and sockets,An Open Images class: Power plugs and sockets,electrical_device.n.01
+slow_cooker.n.01,slow cooker,An Open Images class: Slow cooker,cooker.n.01
+stop_sign.n.01,stop sign,A red octagonal traffic sign that orders a stop,street_sign.n.01
+table_tennis_racket.n.01,table tennis racket,An Open Images class: Table tennis racket,paddle.n.01
+tablet_computer.n.01,tablet computer,An Open Images class: Tablet computer,computer.n.01
+training_bench.n.01,training bench,An Open Images class: Training bench,exercise_device.n.01
+whiteboard.n.01,whiteboard,An Open Images class: Whiteboard,board.n.03
+wine_rack.n.01,wine rack,An Open Images class: Wine rack,rack.n.05

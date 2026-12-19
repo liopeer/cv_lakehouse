@@ -15,6 +15,7 @@ from lakehouse_core.lake_resource import LakeResource
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_core.published_files import Checksum, ChecksumKind, PublishedFile
 from lakehouse_core.published_source import Publication, PublishedSource
+from lakehouse_core.table_spec import Layer
 
 CONTENT = b"one row per line\n"
 
@@ -79,6 +80,11 @@ def test_the_asset_is_named_after_the_publication() -> None:
     assert spec.group_name == "bronze"
     assert spec.description == "Raw rows."
     assert spec.kinds == {"bronze"}
+
+
+def test_a_layer_without_published_datasets_is_rejected() -> None:
+    with pytest.raises(ValueError, match="holds no published dataset"):
+        build_bronze_asset(source=_RowsSource(), layer=Layer.SILVER)
 
 
 def test_a_known_host_adds_its_kind() -> None:
