@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""A lake with the inputs of gold/coco, written file by file. No Dagster runs.
+"""A lake with the inputs of a gold group, written file by file. No Dagster runs.
 
 The images of the merge fixture, and a few more for the findings of gold. The sha256 of
 an image is the sha256 of its fixture name.
@@ -59,7 +59,7 @@ from lakehouse_cv.contract.silver_tables import (
     images_file,
 )
 from lakehouse_cv.settings import CvLakePaths
-from lakehouse_cv.sources.source_registry import SPEC_BY_NAME
+from lakehouse_cv.sources.source_registry import IMAGE_SOURCE_BY_DATASET, SPEC_BY_NAME
 from lakehouse_cv.transforms.gold_merge_build import GoldGroupInputs
 from lakehouse_cv.transforms.layer_builds import publish_build
 from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
@@ -260,22 +260,33 @@ COVERAGE_RULES = (
     ("lvis", "truck.n.01", "partial"),
 )
 
-COCO_IMAGE_ROOT = "bronze/coco/train2017"
+# The image root of every split of the sets of each image source.
+IMAGE_ROOTS = {
+    "coco": "bronze/coco/train2017",
+    "open_images": "bronze/open_images/validation",
+    "textocr": "bronze/textocr/train_val_images/train_images",
+}
 
 
 def write_group_lake(
-    *, store: LakeStore, images: Sequence[GroupImage] = GROUP_IMAGES
+    *,
+    store: LakeStore,
+    images: Sequence[GroupImage] = GROUP_IMAGES,
+    sets: Sequence[str] = GROUP_SETS,
 ) -> GoldGroupInputs:
     paths = CvLakePaths(store.root)
+    sources = sorted({IMAGE_SOURCE_BY_DATASET[name] for name in sets})
     return GoldGroupInputs(
         silver_build_ids={
-            name: _write_silver(paths=paths, name=name, images=images)
-            for name in GROUP_SETS
+            name: _write_silver(paths=paths, name=name, images=images) for name in sets
         },
         trust_build_id=_write_trust(paths),
         classes_build_id=_write_classes(paths),
         coverage_rules_build_id=_write_rules(paths),
-        image_files_build_ids={"coco": _write_image_files(paths=paths, images=images)},
+        image_files_build_ids={
+            source: _write_image_files(paths=paths, images=images, source=source)
+            for source in sources
+        },
     )
 
 
@@ -366,34 +377,45 @@ def _write_trust(paths: CvLakePaths) -> str:
     return build.manifest.build_id
 
 
-def _write_image_files(*, paths: CvLakePaths, images: Sequence[GroupImage]) -> str:
+def _write_image_files(
+    *, paths: CvLakePaths, images: Sequence[GroupImage], source: str
+) -> str:
+    copy_path = f"bronze/{source}"
+    splits = list(SPEC_BY_NAME[source].splits)
     write_manifest(
-        path=paths.bronze_dir("coco") / BRONZE_MANIFEST,
+        path=paths.bronze_dir(source) / BRONZE_MANIFEST,
         manifest=CvBronzeManifest(
-            dataset="coco",
+            dataset=source,
             mode=BronzeMode.DOWNLOAD,
             homepage="",
             license="CC BY 4.0",
             commercial_use=True,
-            path="bronze/coco",
-            splits=["train", "val"],
-            image_roots={"train": COCO_IMAGE_ROOT, "val": COCO_IMAGE_ROOT},
+            path=copy_path,
+            splits=splits,
+            image_roots=dict.fromkeys(splits, IMAGE_ROOTS[source]),
         ),
     )
-    layer_dir = paths.media_dir("image_files") / "coco"
+    layer_dir = paths.media_dir("image_files") / source
     target = build_dir(layer_dir=layer_dir, build_id="files1")
+    prefix = IMAGE_ROOTS[source].removeprefix(copy_path + "/") + "/"
+    held = [
+        image
+        for image in images
+        if any(IMAGE_SOURCE_BY_DATASET[copy.dataset] == source for copy in image.copies)
+    ]
     files = sorted(
         {
-            (f"train2017/{copy.file_name}", derive_fixture_key(image.name))
-            for image in images
+            (prefix + copy.file_name, derive_fixture_key(image.name))
+            for image in held
             for copy in image.copies
+            if IMAGE_SOURCE_BY_DATASET[copy.dataset] == source
         }
     )
     _write_table(
         path=image_files_file(target),
         table=pa.Table.from_pylist(
             mapping=[
-                {"image_source": "coco", "file_name": f, "size": 1, "sha256": s}
+                {"image_source": source, "file_name": f, "size": 1, "sha256": s}
                 for f, s in files
             ],
             schema=IMAGE_FILE_SCHEMA,
@@ -412,7 +434,7 @@ def _write_image_files(*, paths: CvLakePaths, images: Sequence[GroupImage]) -> s
                     "phash": 0,
                     "error": None,
                 }
-                for image in sorted(images, key=lambda image: image.name)
+                for image in sorted(held, key=lambda image: image.name)
             ],
             schema=MEDIA_IMAGE_SCHEMA,
         ),
@@ -430,7 +452,8 @@ def _write_silver(
     build_id = f"{name}1"
     layer_dir = paths.silver_dir(name)
     target = build_dir(layer_dir=layer_dir, build_id=build_id)
-    splits = ("train", "val")
+    spec = SPEC_BY_NAME[name]
+    splits = spec.splits
     for split in splits:
         copies = [
             copy
@@ -495,7 +518,7 @@ def _write_silver(
                 schema=COVERAGE_SCHEMA,
             ),
         )
-    spec = SPEC_BY_NAME[name]
+    image_root = IMAGE_ROOTS[IMAGE_SOURCE_BY_DATASET[name]]
     publish_build(
         manifest_path=layer_dir / SILVER_MANIFEST,
         manifest=SilverManifest(
@@ -504,7 +527,7 @@ def _write_silver(
             build_id=build_id,
             license=spec.license,
             commercial_use=spec.commercial_use,
-            image_roots={split: COCO_IMAGE_ROOT for split in splits},
+            image_roots=dict.fromkeys(splits, image_root),
             splits=list(splits),
         ),
     )
