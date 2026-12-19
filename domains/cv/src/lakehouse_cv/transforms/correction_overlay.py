@@ -29,20 +29,17 @@ from upath import UPath
 from lakehouse_core.parquet_files import read_parquet_table
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
-from lakehouse_cv.contract.correction_actions import CorrectionAction
 from lakehouse_cv.contract.silver_tables import BoxOrigin, SilverBox, SilverImage
+from lakehouse_cv.contract.studio_events import LEGACY_LABEL_CLASSES
 from lakehouse_cv.transforms.normalization import clip_to_image
 
-# The labels of LightlyStudio before silver wrote synsets. An edit event can still hold
-# one.
-LEGACY_LABEL_CLASSES = {
-    "face": "face.n.01",
-    "license_plate": "license_plate.n.01",
-    "head": "head.n.01",
-    "person": "person.n.01",
-    "text": "word.n.01",
-    "other": FALLBACK_CLASS_NAME,
-}
+
+class CorrectionAction:
+    # The class, the box, or both changed. A None field is unchanged.
+    UPDATE = "update"
+    DELETE = "delete"
+    # A box that a curator drew. Its id is the id LightlyStudio gave it.
+    ADD = "add"
 
 
 Geometry = tuple[float, float, float, float]

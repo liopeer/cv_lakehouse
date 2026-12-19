@@ -11,6 +11,7 @@ import dagster as dg
 import pytest
 
 from lakehouse_cv.contract.deployment_settings import TrustSettings
+from lakehouse_cv.contract.export_specs import ExportSpec
 from lakehouse_cv.defs import config_settings
 from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.resources import CvLakeResource
@@ -156,6 +157,46 @@ def test_the_sensor_keeps_a_partition_without_a_file(
     result = _evaluate_sensor(instance=dagster_instance, lake=settings_lake)
     assert not result.dynamic_partitions_requests
     assert dagster_instance.get_dynamic_partitions("export_specs") == ["person_head"]
+
+
+def _materialize_spec(
+    *, instance: dg.DagsterInstance, lake: CvLakeResource
+) -> dg.ExecuteInProcessResult:
+    instance.add_dynamic_partitions(
+        partitions_def_name="export_specs", partition_keys=["person_head"]
+    )
+    return dg.materialize(
+        assets=[config_settings.config_export_specs],
+        resources={"lake": lake},
+        partition_key="person_head",
+        instance=instance,
+        raise_on_error=False,
+    )
+
+
+def test_the_spec_asset_pins_the_strict_spec(
+    dagster_instance: dg.DagsterInstance, settings_lake: CvLakeResource
+) -> None:
+    result = _materialize_spec(instance=dagster_instance, lake=settings_lake)
+    assert result.success
+    materialization = result.asset_materializations_for_node("config__export_specs")[0]
+    assert materialization.tags is not None
+    spec = read_settings_build(
+        layer_dir=settings_lake.paths.export_spec_dir("person_head"),
+        build_id=materialization.tags["dagster/data_version"],
+        model=ExportSpec,
+    )
+    assert spec.splits.train is not None
+
+
+def test_an_unknown_group_fails_the_spec_asset(
+    dagster_instance: dg.DagsterInstance,
+    settings_lake: CvLakeResource,
+    settings_dir: Path,
+) -> None:
+    spec = settings_dir / "export_specs" / "person_head.yaml"
+    spec.write_text(spec.read_text().replace("group: coco", "group: imagenet"))
+    assert not _materialize_spec(instance=dagster_instance, lake=settings_lake).success
 
 
 def test_the_sensor_skips_an_invalid_file_and_runs_the_others(

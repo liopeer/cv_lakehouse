@@ -8,7 +8,7 @@ import dagster as dg
 import pyarrow.parquet as pq
 import pytest
 
-from lakehouse_cv.contract.correction_actions import EVENT_SCHEMA
+from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
 from lakehouse_cv.defs import corrections as corrections_defs
 from lakehouse_cv.defs.corrections import (
     build_corrections_asset,
@@ -174,7 +174,7 @@ def test_an_event_file_lands_in_bronze_as_published(
     assert event_file.chain_id == export_server.chain_id
     path = export_lake.paths.corrections_dir(DATASET) / event_file.file.path
     assert path.read_bytes() == next(iter(export_server.files.values()))
-    assert pq.read_table(path).schema == EVENT_SCHEMA
+    assert pq.read_table(path).schema == EVENT_SCHEMA_V1
     assert _read_data_version(result) == event_file_id
 
 
