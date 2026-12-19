@@ -32,6 +32,7 @@ from lakehouse_cv.contract.manifests import (
     EMBEDDINGS_MANIFEST,
     SILVER_MANIFEST,
     BuildManifest,
+    ClassesManifest,
     EmbeddingsManifest,
     GoldManifest,
     SilverManifest,
@@ -96,6 +97,15 @@ def read_silver_build(paths: CvLakePaths, name: str, build_id: str) -> SilverMan
     )
     if manifest is None:
         raise _build_missing_error(description=f"silver {name}", build_id=build_id)
+    return manifest
+
+
+def read_classes_build(paths: CvLakePaths, build_id: str) -> ClassesManifest:
+    manifest = read_whole_build(
+        layer_dir=paths.config_dir("classes"), build_id=build_id, model=ClassesManifest
+    )
+    if manifest is None:
+        raise _build_missing_error(description="config/classes", build_id=build_id)
     return manifest
 
 

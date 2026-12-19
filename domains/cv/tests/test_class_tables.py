@@ -8,7 +8,6 @@ them."""
 import re
 from pathlib import Path
 
-import dagster as dg
 import pytest
 from upath import UPath
 
@@ -34,8 +33,13 @@ from lakehouse_cv.transforms.class_tables import (
     find_class_problems,
 )
 from lakehouse_cv.transforms.layer_builds import read_build_manifest
-from tests.fixtures import make_lvis, make_open_images, make_wordnet
-from tests.lake_runs import materialize_bronze_links, run_assets
+from tests.fixtures import (
+    make_lvis,
+    make_open_images,
+    make_wordnet,
+    write_class_decisions,
+)
+from tests.lake_runs import materialize_bronze_links, materialize_wordnet, run_assets
 
 SYNSET_NAME = re.compile(r"^[a-z0-9_.'-]+\.n\.\d{2}$")
 
@@ -326,35 +330,13 @@ def test_the_assets_write_each_table_and_then_reuse_the_build(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    csv_dir = tmp_path / "decisions"
-    csv_dir.mkdir()
-    (csv_dir / "source_class_map.csv").write_text(
-        "dataset,source_class,class_name,mapped_by\n"
-        "open_images,/m/01g317,person.n.01,lvis_name\n"
-        "open_images,/m/01jfm_,license_plate.n.01,manual\n"
-        "open_images,/m/0dzct,face.n.01,lvis_name\n"
+    monkeypatch.setattr(
+        target=config,
+        name="CONFIG_CSV_DIR",
+        value=write_class_decisions(tmp_path / "decisions"),
     )
-    (csv_dir / "custom_classes.csv").write_text(
-        "class_name,display_name,description,parent\n"
-        "other.n.01,other,A source category that no class names,entity.n.01\n"
-    )
-    (csv_dir / "part_of_edges.csv").write_text("child,parent\nface.n.01,head.n.01\n")
-    (csv_dir / "target_classes.csv").write_text("class_name\nface.n.01\n")
-    monkeypatch.setattr(target=config, name="CONFIG_CSV_DIR", value=csv_dir)
     materialize_bronze_links(lake=lake, sources=bronze_sources)
-    wordnet_dir = make_wordnet(tmp_path / "wordnet")
-    wordnet = run_assets(
-        lake=lake,
-        assets=[config.config_wordnet],
-        run_config=dg.RunConfig(
-            ops={
-                config.config_wordnet.op.name: {
-                    "config": {"source_dir": str(wordnet_dir)}
-                }
-            }
-        ),
-    )
-    assert wordnet.success
+    materialize_wordnet(lake=lake, wordnet_dir=make_wordnet(tmp_path / "wordnet"))
 
     first = run_assets(lake=lake, assets=[config.config_classes])
     second = run_assets(lake=lake, assets=[config.config_classes])

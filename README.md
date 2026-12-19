@@ -258,6 +258,27 @@ land as `other`: silver keeps the box and loses the label, and `source_class` st
 carries what the source called it. What `other` is worth is a question for a training
 pipeline, not for silver.
 
+### Coverage
+
+A coverage claim says what a missing box means. It names a set, an image, a class and a
+status:
+
+| Status | Meaning |
+| --- | --- |
+| `exhaustive` | The set boxes every instance, so a missing box is a negative. |
+| `absent` | The publisher checked that the class is not on the image. |
+| `partial` | The set boxes only some instances, so a missing box means nothing. |
+
+Without a claim, the class is unknown. See
+[ADR 0023](docs/adr/0023-coverage-says-what-a-missing-box-means.md) and
+[ADR 0031](docs/adr/0031-coverage-rules-and-publisher-claims.md).
+
+`domains/cv/src/lakehouse_cv/config/coverage_rules.csv` holds the rules of each set, one
+row per set and class, with a status and a reason. The class `*` stands for every class
+that the set maps a category to. A row that names a class wins over `*`. The asset
+`config/coverage_rules` expands `*` on the classes, checks every row, and writes
+`config/coverage_rules/builds/<id>/coverage_rules.parquet`. Every set needs a rule.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |
@@ -445,6 +466,9 @@ $CV_LAKEHOUSE_ROOT/
   config/classes/
     _classes.json                    the current build
     builds/<id>/<table>.parquet      the classes, their edges and the map of each source
+  config/coverage_rules/
+    _coverage_rules.json             the current build, and the build of the classes
+    builds/<id>/coverage_rules.parquet   one row per set and class, with `*` expanded
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   bronze/<dataset>_corrections/  the edits that curators made in LightlyStudio

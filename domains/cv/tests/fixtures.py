@@ -470,6 +470,24 @@ def make_wordnet(root: Path) -> UPath:
     return UPath(root)
 
 
+def write_class_decisions(csv_dir: Path) -> Path:
+    """Write decision CSV files that fit the WordNet and bronze fixtures."""
+    csv_dir.mkdir(parents=True)
+    (csv_dir / "source_class_map.csv").write_text(
+        "dataset,source_class,class_name,mapped_by\n"
+        "open_images,/m/01g317,person.n.01,lvis_name\n"
+        "open_images,/m/01jfm_,license_plate.n.01,manual\n"
+        "open_images,/m/0dzct,face.n.01,lvis_name\n"
+    )
+    (csv_dir / "custom_classes.csv").write_text(
+        "class_name,display_name,description,parent\n"
+        "other.n.01,other,A source category that no class names,entity.n.01\n"
+    )
+    (csv_dir / "part_of_edges.csv").write_text("child,parent\nface.n.01,head.n.01\n")
+    (csv_dir / "target_classes.csv").write_text("class_name\nface.n.01\n")
+    return csv_dir
+
+
 BUILDERS = {
     "open_images": make_open_images,
     "wider_face": make_wider_face,
