@@ -90,11 +90,11 @@ class ExportSpecDraft(BaseModel):
     classes: dict[str, list[str]]
 
 
-def canonical_json(model: BaseModel) -> bytes:
+def dump_canonical_json(model: BaseModel) -> bytes:
     return json.dumps(
         model.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
 
 
-def canonical_sha256(model: BaseModel) -> str:
-    return hashlib.sha256(canonical_json(model)).hexdigest()
+def hash_canonical_content(model: BaseModel) -> str:
+    return hashlib.sha256(dump_canonical_json(model)).hexdigest()

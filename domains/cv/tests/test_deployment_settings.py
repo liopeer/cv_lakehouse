@@ -13,8 +13,8 @@ from lakehouse_cv.contract.deployment_settings import (
     ExportSpecDraft,
     StudioClassSettings,
     TrustSettings,
-    canonical_json,
-    canonical_sha256,
+    dump_canonical_json,
+    hash_canonical_content,
 )
 from lakehouse_cv.transforms.settings_builds import read_settings_file
 
@@ -35,7 +35,7 @@ def test_the_dev_settings_are_valid() -> None:
     assert spec.settings.name == "person_head"
     assert spec.settings.classes == {"person": ["person.n.01"], "head": ["head.n.01"]}
     # The draft keeps the fields that the export milestone reads.
-    assert b'"splits"' in canonical_json(spec.settings)
+    assert b'"splits"' in dump_canonical_json(spec.settings)
 
 
 def test_a_repeated_rank_fails() -> None:
@@ -73,9 +73,9 @@ def test_an_unknown_trust_key_fails() -> None:
 
 
 def test_the_canonical_content_holds_the_defaults() -> None:
-    assert canonical_sha256(TrustSettings()) == canonical_sha256(
+    assert hash_canonical_content(TrustSettings()) == hash_canonical_content(
         TrustSettings.model_validate({"match_iou": 0.7, "uplift_iou": 0.85})
     )
-    assert canonical_sha256(TrustSettings()) != canonical_sha256(
+    assert hash_canonical_content(TrustSettings()) != hash_canonical_content(
         TrustSettings.model_validate({"match_iou": 0.71})
     )

@@ -118,3 +118,24 @@ def test_a_changed_copy_fails_the_read(tmp_path: Path) -> None:
         read_settings_build(
             layer_dir=layer_dir, build_id=build.manifest.build_id, model=TrustSettings
         )
+
+
+class _TrustWithNewDefault(TrustSettings):
+    max_members: int = 4
+
+
+def test_a_new_default_changes_the_sha256_and_reads_an_old_build(
+    tmp_path: Path,
+) -> None:
+    layer_dir = UPath(tmp_path / "lake" / "config" / "trust")
+    path = _write(tmp_path / "a.yaml", TRUST)
+    old = read_settings_file(path=path, model=TrustSettings)
+    new = read_settings_file(path=path, model=_TrustWithNewDefault)
+    assert old.canonical_sha256 != new.canonical_sha256
+    build = pin_settings(layer_dir=layer_dir, source=old, code_version="1")
+    settings = read_settings_build(
+        layer_dir=layer_dir,
+        build_id=build.manifest.build_id,
+        model=_TrustWithNewDefault,
+    )
+    assert settings.max_members == 4
