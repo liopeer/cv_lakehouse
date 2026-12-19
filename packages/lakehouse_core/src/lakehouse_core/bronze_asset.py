@@ -38,7 +38,7 @@ HOST_KINDS = {"huggingface.co": "huggingface", "storage.googleapis.com": "gcs"}
 # The layers that hold a dataset exactly as its publisher distributes it.
 PUBLISHED_LAYER_DIRS: dict[Layer, Callable[[LakePaths, str], UPath]] = {
     Layer.BRONZE: LakePaths.bronze_dir,
-    Layer.REFERENCE: LakePaths.reference_dir,
+    Layer.CONFIG: LakePaths.config_dir,
 }
 
 
@@ -76,8 +76,8 @@ def detect_host_kinds(published_files: Sequence[PublishedFile]) -> set[str]:
 def build_bronze_asset(
     source: PublishedSource[BronzeManifest], layer: Layer = Layer.BRONZE
 ) -> dg.AssetsDefinition:
-    """Build the download of a source. A reference dataset, such as WordNet, takes the
-    same rules in the layer `reference`."""
+    """Build the download of a source. A dataset that steers the layers, such as
+    WordNet, takes the same rules in the group `config`."""
     if layer not in PUBLISHED_LAYER_DIRS:
         raise ValueError(f"The layer {layer} holds no published dataset.")
     layer_dir = PUBLISHED_LAYER_DIRS[layer]
