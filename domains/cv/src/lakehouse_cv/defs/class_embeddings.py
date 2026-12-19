@@ -4,7 +4,7 @@
 #
 """The asset `config/class_embeddings`: a text vector per class and prompt template.
 
-It needs the Triton server, and fails without it. No export reads it.
+A new build needs the Triton server, and fails without it. No export reads it.
 """
 
 # Dagster resolves the resource annotations at runtime, so this module must not

@@ -282,10 +282,10 @@ that the set maps a category to. A row that names a class wins over `*`. The ass
 ### Class embeddings
 
 The asset `config/class_embeddings` embeds each class as text with the MobileCLIP text
-encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class also
-gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class and
-prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. It fails when
-the Triton server does not answer. No export reads it.
+encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class with a gloss
+also gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class
+and prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. A new build
+fails when the Triton server does not answer. No export reads it.
 
 ### The datasets
 

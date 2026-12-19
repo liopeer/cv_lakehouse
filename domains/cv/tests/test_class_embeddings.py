@@ -76,6 +76,29 @@ def test_a_wordnet_class_gets_a_gloss_prompt_and_a_custom_class_does_not() -> No
     ]
 
 
+def test_a_wordnet_class_without_a_gloss_gets_no_gloss_prompt() -> None:
+    classes = pa.Table.from_pylist(
+        mapping=[
+            {
+                "class_name": "thing.n.99",
+                "display_name": "thing",
+                "description": "",
+                "origin": "wordnet",
+                "is_target": False,
+            }
+        ],
+        schema=CLASS_SCHEMA,
+    )
+
+    assert build_class_prompts(classes) == [
+        ClassPrompt(
+            class_name="thing.n.99",
+            template="display_name",
+            prompt="a photo of a thing",
+        )
+    ]
+
+
 def test_the_prompts_go_to_triton_as_text_and_come_back_as_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -165,8 +188,9 @@ def test_the_asset_writes_a_vector_per_prompt_and_then_reuses_the_build(
         lake=triton_lake, assets=[class_embeddings_defs.config_class_embeddings]
     )
     texts_after_first = len(embedder.texts)
+    # Without a Triton URL: a whole build needs no server.
     second = run_assets(
-        lake=triton_lake, assets=[class_embeddings_defs.config_class_embeddings]
+        lake=lake, assets=[class_embeddings_defs.config_class_embeddings]
     )
 
     [first_event] = first.get_asset_materialization_events()
@@ -209,6 +233,9 @@ def test_the_asset_fails_without_a_triton_url(
     )
 
     assert not result.success
+    assert not (
+        lake.paths.config_dir("class_embeddings") / "_class_embeddings.json"
+    ).exists()
 
 
 def test_the_asset_fails_when_triton_does_not_answer(
