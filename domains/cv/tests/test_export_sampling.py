@@ -11,9 +11,11 @@ import pytest
 
 from lakehouse_cv.contract.export_specs import CoveragePolicy, ExportSpec
 from lakehouse_cv.contract.split_roles import SplitRole
+from lakehouse_cv.transforms import export_sampling
 from lakehouse_cv.transforms.export_coverage import ImageLabels
 from lakehouse_cv.transforms.export_sampling import (
     CandidateImage,
+    ImageLabeler,
     OverlappingSplitsError,
     SelectedImage,
     TooFewImagesError,
@@ -50,7 +52,7 @@ def _labels(*, with_box: bool) -> ImageLabels:
     )
 
 
-class FakeLabeler:
+class FakeLabeler(ImageLabeler):
     """Label every image with a box, apart from the keys it leaves out or empties."""
 
     def __init__(
@@ -155,6 +157,55 @@ def test_too_few_images_fail_with_the_count() -> None:
         _fill(spec=_spec(splits={"train": _train(5)}), candidates=candidates)
 
 
+def test_the_eligible_count_leaves_out_the_skipped_images() -> None:
+    candidates = {
+        "coco": [
+            *_candidates(group="coco", count=6),
+            *_candidates(group="coco", count=2, role=SplitRole.TEST, start=6),
+        ]
+    }
+    spec = _spec(
+        splits={
+            "train": {
+                "coverage": "lenient",
+                "sources": [{"group": "coco", "images": 8, "roles": ["train"]}],
+            }
+        }
+    )
+    with pytest.raises(TooFewImagesError) as error:
+        _fill(
+            spec=spec,
+            candidates=candidates,
+            left_out=frozenset({_image_key(0)}),
+            empty=frozenset({_image_key(1)}),
+        )
+    assert (error.value.split, error.value.asked, error.value.eligible) == (
+        SplitRole.TRAIN,
+        8,
+        4,
+    )
+
+
+def test_a_source_labels_only_the_images_that_it_can_take() -> None:
+    candidates = {
+        "coco": [
+            *_candidates(group="coco", count=10),
+            *_candidates(group="coco", count=10, role=SplitRole.VAL, start=10),
+        ]
+    }
+    spec = _spec(
+        splits={
+            "train": {
+                "coverage": "lenient",
+                "sources": [{"group": "coco", "images": 2, "roles": ["train"]}],
+            }
+        }
+    )
+    labeler = FakeLabeler()
+    splits = fill_splits(spec=spec, candidates_by_group=candidates, label=labeler)
+    assert [key for key, _ in labeler.calls] == _keys(splits[SplitRole.TRAIN])
+
+
 def test_all_takes_every_eligible_image() -> None:
     candidates = {"coco": _candidates(group="coco", count=6)}
     left_out = frozenset({_image_key(0)})
@@ -204,7 +255,9 @@ def test_the_splits_fill_in_order_and_stay_disjoint() -> None:
     assert len(train_keys) == 9
     assert not set(test_keys) & set(train_keys)
     # The test split labels with its own policy, and never labels a train-only image.
-    assert {policy for _, policy in labeler.calls[:3]} == {CoveragePolicy.STRICT}
+    assert [
+        key for key, policy in labeler.calls if policy == CoveragePolicy.STRICT
+    ] == test_keys
 
 
 def test_an_image_in_two_groups_goes_to_the_first_source() -> None:
@@ -236,4 +289,18 @@ def test_an_image_in_two_groups_goes_to_the_first_source() -> None:
 def test_an_overlap_fails() -> None:
     with pytest.raises(OverlappingSplitsError, match="1 images are in two splits"):
         assert_disjoint_splits({"test": ["k1", "k2"], "train": ["k3", "k2"]})
+    with pytest.raises(OverlappingSplitsError, match="k1 in train and train"):
+        assert_disjoint_splits({"train": ["k1", "k1"]})
     assert_disjoint_splits({"test": ["k1"], "train": ["k2"]})
+
+
+def test_the_fill_always_checks_the_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    checked: list[dict[str, list[str]]] = []
+    monkeypatch.setattr(
+        export_sampling,
+        "assert_disjoint_splits",
+        lambda image_keys_by_split: checked.append(dict(image_keys_by_split)),
+    )
+    candidates = {"coco": _candidates(group="coco", count=3)}
+    splits = _fill(spec=_spec(splits={"train": _train(2)}), candidates=candidates)
+    assert checked == [{SplitRole.TRAIN: _keys(splits[SplitRole.TRAIN])}]
