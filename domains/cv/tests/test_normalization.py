@@ -6,8 +6,9 @@ import duckdb
 from labelformat.model.category import Category
 
 from lakehouse_cv.contract.box_identity import derive_box_id, derive_image_id
-from lakehouse_cv.contract.silver_tables import SilverImage
-from lakehouse_cv.sources.base import RawBox, RawImage
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
+from lakehouse_cv.contract.silver_tables import SilverCoverage, SilverImage
+from lakehouse_cv.sources.base import RawBox, RawCoverage, RawImage
 from lakehouse_cv.transforms.normalization import RawImageNormalizer
 
 SRC_FACE = Category(id=7, name="Human face")
@@ -142,3 +143,44 @@ def test_derived_ids_match_the_duckdb_expression() -> None:
         derive_image_id(dataset="d", split="train", file_name="a.jpg"),
         _derive_a_box_id(3),
     )
+
+
+def test_one_synset_takes_the_first_status_of_partial_exhaustive_absent() -> None:
+    raw = RawImage(
+        file_name="a.jpg",
+        width=10,
+        height=10,
+        coverage=(
+            RawCoverage(source_class="Human face", status=CoverageStatus.ABSENT),
+            RawCoverage(source_class="Face", status=CoverageStatus.EXHAUSTIVE),
+            RawCoverage(
+                source_class="Vehicle registration plate", status=CoverageStatus.ABSENT
+            ),
+            RawCoverage(source_class="Cat", status=CoverageStatus.EXHAUSTIVE),
+        ),
+    )
+    normalizer = RawImageNormalizer(
+        dataset="d",
+        split="train",
+        class_by_source={**CLASS_BY_SOURCE, "face": "face.n.01"},
+    )
+    (image,) = normalizer.normalize_to_silver_images([raw])
+    assert image.coverage == (
+        SilverCoverage(class_name="face.n.01", status="exhaustive"),
+        SilverCoverage(class_name="license_plate.n.01", status="absent"),
+    )
+    assert normalizer.unmapped_coverage_classes == {"Cat": 1}
+
+
+def test_partial_wins_over_exhaustive() -> None:
+    raw = RawImage(
+        file_name="a.jpg",
+        width=10,
+        height=10,
+        coverage=(
+            RawCoverage(source_class="Human face", status=CoverageStatus.EXHAUSTIVE),
+            RawCoverage(source_class="Human face", status=CoverageStatus.PARTIAL),
+        ),
+    )
+    (image,) = _build_normalizer().normalize_to_silver_images([raw])
+    assert image.coverage == (SilverCoverage(class_name="face.n.01", status="partial"),)

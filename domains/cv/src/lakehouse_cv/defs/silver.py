@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Silver assets: one dataset, normalised onto the synsets, written as Parquet.
+"""Silver assets: one dataset, normalised onto the synsets, with the claims of its
+publisher, written as Parquet.
 
 A run writes a new build, checks every box, and only then replaces the manifest. A run
 that fails leaves the last good silver as it was.
@@ -24,6 +25,7 @@ from lakehouse_core.lake_store import LakeStore
 from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.class_tree import ClassTree
 from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
+from lakehouse_cv.contract.coverage_rules import CoverageStatus
 from lakehouse_cv.contract.manifests import (
     CLASSES_MANIFEST,
     SILVER_MANIFEST,
@@ -35,6 +37,7 @@ from lakehouse_cv.contract.manifests import (
 from lakehouse_cv.contract.silver_tables import (
     SILVER_TABLES,
     boxes_file,
+    coverage_file,
     images_file,
 )
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
@@ -76,11 +79,11 @@ EDGE_TOLERANCE_PIXELS = 1e-6
 
 
 # The silver tables that this asset writes. The embedding asset writes the others.
-ROW_TABLE_NAMES = ("images", "boxes")
+ROW_TABLE_NAMES = ("images", "boxes", "coverage")
 
 # Bump this when the normalisation rules or the columns change, such as clipping, the
 # drop policy or a new attribute column.
-SILVER_LOGIC_VERSION = "8"
+SILVER_LOGIC_VERSION = "9"
 
 # The source categories that a run names in its metadata, the most frequent first.
 MAX_UNMAPPED_SOURCE_CLASSES = 50
@@ -109,7 +112,8 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         code_version=code_version,
         description=(
             f"{name} on the synsets of config/classes, with the corrections of the "
-            "curators applied, as one images and one boxes Parquet per split. Per box "
+            "curators applied, as one images, one boxes and one coverage Parquet per "
+            "split. Per box "
             "`attr_*` columns carry what the source published; "
             "LightlyStudio cannot display them yet."
         ),
@@ -188,9 +192,10 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
         # Counted by the writer as it streams, not read back off the Parquet. These
         # go to the run log and the Dagster metadata, and no further: a materialisation
         # reports what it did, and the manifest describes what the layer is.
-        num_images = num_boxes = 0
+        num_images = num_boxes = num_claims = 0
         dropped_box_reasons = Counter[str]()
         unmapped_source_classes = Counter[str]()
+        unmapped_coverage_classes = Counter[str]()
         for split in bronze.splits:
             normalizer = RawImageNormalizer(
                 dataset=name, split=split, class_by_source=class_by_source
@@ -198,7 +203,7 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
             with lake.disk_lease.hold(
                 target=bronze_dir, reason=f"Silver {name} {split}", log=context.log
             ):
-                written_images, written_boxes = write_split(
+                counts = write_split(
                     build_dir=staged_dir,
                     dataset=name,
                     split=split,
@@ -216,28 +221,39 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                         ),
                     ),
                 )
-            num_images += written_images
-            num_boxes += written_boxes
+            num_images += counts.num_images
+            num_boxes += counts.num_boxes
+            num_claims += counts.num_claims
             dropped_box_reasons.update(normalizer.dropped_box_reasons)
             unmapped_source_classes.update(normalizer.unmapped_source_classes)
+            unmapped_coverage_classes.update(normalizer.unmapped_coverage_classes)
             context.log.info(
-                f"{split}: {written_images} images, {written_boxes} boxes, "
+                f"{split}: {counts.num_images} images, {counts.num_boxes} boxes, "
+                f"{counts.num_claims} claims, "
                 f"{sum(normalizer.dropped_box_reasons.values())} dropped"
             )
         # The overlay counts across the splits, so its tally joins once.
         dropped_box_reasons.update(overlay.dropped_box_reasons)
 
-        problems = find_box_problems(
-            store=lake.store,
-            build_dir=staged_dir,
-            splits=bronze.splits,
-            class_names=classes.names,
-        )
+        problems = [
+            *find_box_problems(
+                store=lake.store,
+                build_dir=staged_dir,
+                splits=bronze.splits,
+                class_names=classes.names,
+            ),
+            *find_coverage_problems(
+                store=lake.store,
+                build_dir=staged_dir,
+                splits=bronze.splits,
+                class_names=classes.names,
+            ),
+        ]
         if problems:
             discard_build(layer_dir=silver_dir, build_id=build_id)
             raise dg.Failure(
-                description=f"{len(problems)} boxes are not valid, so silver keeps "
-                "its last build.",
+                description=f"{len(problems)} boxes or claims are not valid, so "
+                "silver keeps its last build.",
                 metadata={"examples": problems[:10]},
             )
         publish_build(
@@ -261,10 +277,12 @@ def build_silver_asset(name: str) -> dg.AssetsDefinition:
                 license_name=spec.license,
                 num_images=num_images,
                 num_boxes=num_boxes,
+                num_claims=num_claims,
                 dropped_box_reasons=dropped_box_reasons,
                 num_event_files=len(corrections.event_files),
                 num_corrections_applied=overlay.num_applied,
                 unmapped_source_classes=unmapped_source_classes,
+                unmapped_coverage_classes=unmapped_coverage_classes,
             ),
         )
 
@@ -293,16 +311,39 @@ def find_box_problems(
     return problems
 
 
+def find_coverage_problems(
+    *, store: LakeStore, build_dir: UPath, splits: Sequence[str], class_names: Set[str]
+) -> list[str]:
+    problems: list[str] = []
+    for split in splits:
+        with store.duckdb() as connection:
+            rows = connection.execute(
+                query=_COVERAGE_PROBLEM_QUERY,
+                parameters={
+                    "coverage": str(coverage_file(build_dir=build_dir, split=split)),
+                    "images": str(images_file(build_dir=build_dir, split=split)),
+                    "class_names": sorted(class_names),
+                    "statuses": [status.value for status in CoverageStatus],
+                },
+            ).fetchall()
+        problems.extend(
+            f"{split}:{file_name}: {problem}" for file_name, problem in rows
+        )
+    return problems
+
+
 def _build_run_metadata(
     *,
     build_id: str,
     license_name: str,
     num_images: int,
     num_boxes: int,
+    num_claims: int,
     dropped_box_reasons: Mapping[str, int],
     num_event_files: int,
     num_corrections_applied: int,
     unmapped_source_classes: Counter[str],
+    unmapped_coverage_classes: Counter[str],
 ) -> dict:
     """What this run did, for the Dagster UI. Not persisted beside the data."""
     return {
@@ -310,12 +351,17 @@ def _build_run_metadata(
         "is_reused": False,
         "dagster/row_count": num_images,
         "num_boxes": num_boxes,
+        "num_claims": num_claims,
         "license": license_name,
         "dropped_reasons": dg.MetadataValue.json(dict(dropped_box_reasons)),
         "num_event_files": num_event_files,
         "num_corrections_applied": num_corrections_applied,
         "unmapped_source_classes": dg.MetadataValue.json(
             dict(unmapped_source_classes.most_common(MAX_UNMAPPED_SOURCE_CLASSES))
+        ),
+        # A claim on a category with no synset drops.
+        "unmapped_coverage_classes": dg.MetadataValue.json(
+            dict(unmapped_coverage_classes.most_common(MAX_UNMAPPED_SOURCE_CLASSES))
         ),
     }
 
@@ -359,6 +405,60 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
         return dg.AssetCheckResult(
             passed=not problems,
             metadata={"num_problems": len(problems), "examples": problems[:10]},
+        )
+
+    @dg.asset_check(
+        asset=key,
+        name="coverage_is_valid",
+        description=(
+            "Every claim names a known class, a known status and an image of silver, "
+            "once per image and class. The asset runs the same check before it "
+            "publishes a build."
+        ),
+        blocking=True,
+    )
+    def _coverage_is_valid(lake: CvLakeResource) -> dg.AssetCheckResult:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        problems = find_coverage_problems(
+            store=lake.store,
+            build_dir=silver_build_dir(paths=lake.paths, manifest=manifest),
+            splits=manifest.splits,
+            class_names=read_current_class_tree(lake).names,
+        )
+        return dg.AssetCheckResult(
+            passed=not problems,
+            metadata={"num_problems": len(problems), "examples": problems[:10]},
+        )
+
+    @dg.asset_check(
+        asset=key,
+        name="absent_classes_have_no_box",
+        description=(
+            "No image holds a box of a class that its publisher claims absent there."
+        ),
+    )
+    def _absent_classes_have_no_box(lake: CvLakeResource) -> dg.AssetCheckResult:
+        manifest = read_silver_manifest(paths=lake.paths, name=name)
+        current_dir = silver_build_dir(paths=lake.paths, manifest=manifest)
+        with lake.store.duckdb() as connection:
+            conflicts = connection.execute(
+                query=_ABSENT_BOX_QUERY,
+                parameters={
+                    "coverage": str(current_dir / "coverage" / "*.parquet"),
+                    "boxes": str(current_dir / "boxes" / "*.parquet"),
+                    "absent": CoverageStatus.ABSENT.value,
+                },
+            ).fetchall()
+        return dg.AssetCheckResult(
+            passed=not conflicts,
+            severity=dg.AssetCheckSeverity.WARN,
+            metadata={
+                "num_conflicts": len(conflicts),
+                "examples": [
+                    f"{split}:{file_name}: {class_name}"
+                    for split, file_name, class_name in conflicts[:10]
+                ],
+            },
         )
 
     @dg.asset_check(
@@ -488,6 +588,8 @@ def build_silver_checks(name: str) -> list[dg.AssetChecksDefinition]:
 
     return [
         _boxes_are_valid,
+        _coverage_is_valid,
+        _absent_classes_have_no_box,
         _images_exist,
         _corrections_are_applied,
         _classes_are_mapped,
@@ -531,6 +633,41 @@ judged as (
     from joined
 )
 select file_name, problem from judged where problem is not null
+"""
+
+
+_COVERAGE_PROBLEM_QUERY = """
+with joined as (
+    select
+        c.file_name,
+        c.class_name,
+        c.status,
+        count(*) over (partition by c.file_name, c.class_name) as claim_count,
+        i.file_name is null as has_no_image
+    from read_parquet($coverage) c
+    left join read_parquet($images) i using (dataset, split, file_name)
+),
+judged as (
+    select
+        file_name,
+        case
+            when has_no_image then 'no image row'
+            when claim_count > 1 then 'repeated claim on ' || class_name
+            when not list_contains($class_names, class_name)
+                then 'unknown class ' || class_name
+            when not list_contains($statuses, status) then 'unknown status ' || status
+        end as problem
+    from joined
+)
+select file_name, problem from judged where problem is not null
+"""
+
+_ABSENT_BOX_QUERY = """
+select distinct c.split, c.file_name, c.class_name
+from read_parquet($coverage) c
+join read_parquet($boxes) b using (dataset, split, file_name, class_name)
+where c.status = $absent
+order by all
 """
 
 

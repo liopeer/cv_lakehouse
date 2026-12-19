@@ -141,13 +141,23 @@ def make_coco(root: Path) -> UPath:
 
 
 def make_lvis(root: Path) -> UPath:
-    """LVIS on the images of the COCO fixture. Its val split takes a train2017 image."""
+    """LVIS on the images of the COCO fixture. Its val split takes a train2017 image.
+
+    The train image boxes its persons in part. The val image holds no licence plate.
+    """
     categories = [
         {"id": 642, "name": "license_plate", "synset": "license_plate.n.01"},
         {"id": 793, "name": "person", "synset": "person.n.01"},
     ]
     train = {
-        "images": [_lvis_image(image_id=1, folder="train2017", size=(100, 80))],
+        "images": [
+            _lvis_image(
+                image_id=1,
+                folder="train2017",
+                size=(100, 80),
+                not_exhaustive_category_ids=(793,),
+            )
+        ],
         "annotations": [
             _lvis_box(box_id=1, image_id=1, category_id=642, bbox=[50, 50, 20, 10]),
             _lvis_box(box_id=2, image_id=1, category_id=793, bbox=[10, 20, 30, 40]),
@@ -155,7 +165,14 @@ def make_lvis(root: Path) -> UPath:
         "categories": categories,
     }
     val = {
-        "images": [_lvis_image(image_id=2, folder="train2017", size=(60, 60))],
+        "images": [
+            _lvis_image(
+                image_id=2,
+                folder="train2017",
+                size=(60, 60),
+                neg_category_ids=(642,),
+            )
+        ],
         "annotations": [],
         "categories": categories,
     }
@@ -304,7 +321,12 @@ def _coco_url(*, image_id: int, folder: str) -> str:
 
 
 def _lvis_image(
-    *, image_id: int, folder: str, size: tuple[int, int]
+    *,
+    image_id: int,
+    folder: str,
+    size: tuple[int, int],
+    neg_category_ids: tuple[int, ...] = (),
+    not_exhaustive_category_ids: tuple[int, ...] = (),
 ) -> dict[str, object]:
     """An LVIS image names no file, only its COCO URL."""
     return {
@@ -312,8 +334,8 @@ def _lvis_image(
         "coco_url": _coco_url(image_id=image_id, folder=folder),
         "width": size[0],
         "height": size[1],
-        "neg_category_ids": [],
-        "not_exhaustive_category_ids": [],
+        "neg_category_ids": list(neg_category_ids),
+        "not_exhaustive_category_ids": list(not_exhaustive_category_ids),
     }
 
 
@@ -415,6 +437,22 @@ def make_open_images(root: Path) -> UPath:
         )
         + "\n"
     )
+    # Not sorted by ImageID, as the published files are not either.
+    (root / "validation-annotations-human-imagelabels-boxable.csv").write_text(
+        "ImageID,Source,LabelName,Confidence\n"
+        "bbb,verification,/m/0dzct,1\n"
+        "aaa,verification,/m/0dzct,1\n"
+        "aaa,verification,/m/01jfm_,1\n"
+        "aaa,verification,/m/04yx4,0\n"
+        # A class that no synset names. Its claim drops.
+        "aaa,verification,/m/0unmapped,1\n"
+    )
+    (root / "test-annotations-human-imagelabels-boxable.csv").write_text(
+        "ImageID,Source,LabelName,Confidence\n"
+    )
+    (root / "train-annotations-human-imagelabels-boxable.csv").write_text(
+        "ImageID,Source,LabelName,Confidence\nd1e,verification,/m/0dzct,1\n"
+    )
     _image(path=root / "validation" / "aaa.jpg", size=(100, 200))
     _image(path=root / "test" / "ccc.jpg", size=(50, 50))
     _image(path=root / "train_d" / "d1e.jpg", size=(40, 40))
@@ -476,7 +514,7 @@ FIXTURE_TARGET_CLASSES = (
 
 def make_wordnet(root: Path) -> UPath:
     """WordNet 3.0 as its archive unpacks, with a licence line on top of each file."""
-    dict_dir = root / "WordNet-3.0" / "WordNet-3.0" / "dict"
+    dict_dir = root / "WordNet-3.0" / "dict"
     dict_dir.mkdir(parents=True)
     licence = "  1 This software and database is being provided to you\n"
     (dict_dir / "index.noun").write_text(

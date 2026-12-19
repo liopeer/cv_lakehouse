@@ -277,6 +277,50 @@ that the set maps a category to. A row that names a class wins over `*`. The ass
 `config/coverage_rules` expands `*` on the classes, checks every row, and writes
 `config/coverage_rules/builds/<id>/coverage_rules.parquet`. Every set needs a rule.
 
+Silver writes every claim that a publisher makes per image, as synsets, in
+`coverage/<split>.parquet`. It does not read the rules, so a change of a rule rebuilds no
+silver.
+
+| Set | Publisher field | Claim |
+| --- | --- | --- |
+| lvis | `neg_category_ids` | absent |
+| lvis | `not_exhaustive_category_ids` | partial |
+| lvis | a category with a box on the image, and in neither list | exhaustive |
+| open_images | a verified image label with confidence 1 | exhaustive |
+| open_images | a verified image label with confidence 0 | absent |
+| open_images | a group-of box | partial |
+| coco, coco_wholebody | a crowd box | partial |
+
+Two categories on one synset give one claim: partial, then exhaustive, then absent. A
+claim on a category without a synset drops, and the run metadata counts it. The check
+`coverage_is_valid` blocks on a bad claim. The check `absent_classes_have_no_box` warns
+on a box of a class that the publisher claims absent.
+
+A reader resolves a claim in this order: the claim of the image, then the rule of the
+set, else unknown. Gold and the exports do not read the claims yet.
+
+### Settings
+
+The deployment repository holds the settings that its owner changes, and mounts them as
+files. See [ADR 0025](docs/adr/0025-settings-live-in-the-deployment-repo.md).
+
+| File | Asset | Content |
+| --- | --- | --- |
+| `trust.yaml` | `config/trust` | The rank of each set per class subtree, and the IoU thresholds of the merge. |
+| `studio.yaml` | `config/studio` | The classes that LightlyStudio shows. |
+| `export_specs/<spec>.yaml` | `config/export_specs`, one partition per spec | One export. |
+
+`CV_LAKEHOUSE_SETTINGS_DIR` names the directory of the settings.
+`CV_LAKEHOUSE_EXPORT_SPECS_DIR` names the directory of the specs, and defaults to
+`<settings_dir>/export_specs`. `make dev` and `make test` use the example in
+`dev/settings/`.
+
+Each asset validates its file and writes the canonical content, the sorted JSON of the
+model, to `config/<name>/builds/<sha256>/settings.json`. The sha256 is the data version,
+so a comment rebuilds nothing. The sensor `settings_sensor` starts stopped. Once turned
+on, it runs an asset when the content of its file changes, and adds a partition for each
+new spec.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |
@@ -481,6 +525,7 @@ $CV_LAKEHOUSE_ROOT/
     _silver.json                     the current build
     builds/<id>/images/<split>.parquet   one row per image
     builds/<id>/boxes/<split>.parquet    one row per box, XYWH pixels, exact floats
+    builds/<id>/coverage/<split>.parquet one row per claim of the publisher, per image and synset
   silver/<dataset>_embeddings/
     _embeddings.json                 the current build, and the silver build it covers
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id
@@ -657,6 +702,7 @@ domains/cv/src/lakehouse_cv/
   gold_api/          the HTTP API over gold
   defs/              the Dagster assets and checks
   settings.py        pydantic-settings, prefix CV_LAKEHOUSE_
+dev/settings/        the example of the deployment settings, for the tests and make dev
 domains/cv/Dockerfile  the image of the CV code location
 docs/adr/            the architecture decision records
 tests/               the import rules between the packages

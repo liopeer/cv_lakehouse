@@ -26,6 +26,7 @@ BUILD_MANIFEST = "_build.json"
 CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
+SETTINGS_MANIFEST = "_settings.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -219,3 +220,16 @@ class ReleaseManifest(BaseModel):
     # the silver build that it came from.
     datasets: list[GoldDataset]
     files: list[ReleaseFile]
+
+
+class SettingsManifest(BuildManifest):
+    """One settings file of the deployment, validated and pinned.
+
+    The build id is the sha256 of the canonical content. The source fields name the
+    file of the first run that gave this content.
+    """
+
+    code_version: str
+    source_file: str
+    source_size: int
+    source_sha256: str
