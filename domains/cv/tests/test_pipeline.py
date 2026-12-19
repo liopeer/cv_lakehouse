@@ -337,7 +337,7 @@ def test_silver_checks_pass(
 def test_silver_reads_no_event_file_of_the_curators() -> None:
     for name in DATASETS:
         keys = silver_defs.build_silver_asset(name).dependency_keys
-        assert not any("corrections" in key.to_user_string() for key in keys)
+        assert not any(key.path[0] == "studio" for key in keys)
 
 
 def test_silver_of_an_annotation_only_source_reads_the_images_of_coco(

@@ -2,18 +2,19 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Fetch the event files of curator edits that the LightlyStudio export publishes.
+"""Fetch the event files of curator edits and reviews that the LightlyStudio export
+publishes. See ADR 0028.
 
-The LightlyStudio database logs every edit of a curator. The export of `studio/` writes
-the edited boxes of a part of that log into one event file, which never changes. Each
-file names the range of the log that it covers, and the file before it.
+The LightlyStudio database logs every edit and every review of a curator. The export of
+`studio/` writes a part of that log into one event file, which never changes. Each file
+names the range of the log that it covers, and the file before it.
 
-The file list is not known before the run, as it is for a dataset. The listing gives
-each file a size and a checksum. Bronze verifies them at the download and then pins
+The file list is not known before the run. The listing gives each file a size, a
+checksum and a schema version. The asset verifies them at the download and then pins
 them in its manifest. A later listing that disagrees with a pin fails the run.
 
 The files of one database form a chain. A lost database starts a new chain under a new
-id. Bronze keeps the old chain, and silver folds both, so no edit is lost.
+id. The asset keeps the old chain, and `silver/curated` folds both, so no edit is lost.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from pydantic import BaseModel
 from upath import UPath
 
 from lakehouse_core.disk_lease import NO_DISK_LEASE
+from lakehouse_core.parquet_files import read_parquet_schema
 from lakehouse_core.published_files import (
     Checksum,
     ChecksumKind,
@@ -34,7 +36,8 @@ from lakehouse_core.published_files import (
     compute_checksum,
     download_published_file,
 )
-from lakehouse_cv.contract.manifests import CorrectionEventFile
+from lakehouse_cv.contract.manifests import StudioEventFile
+from lakehouse_cv.contract.studio_events import detect_event_schema_version
 
 EVENTS_FILE = "events.parquet"
 
@@ -53,6 +56,8 @@ class PublishedEventFile(BaseModel):
     path: str
     size: int
     sha256: str
+    # An export before schema version 2 lists no version.
+    schema_version: int = 1
 
 
 class EventListing(BaseModel):
@@ -81,14 +86,14 @@ def fetch_new_event_files(
     client: httpx.Client,
     export_url: str,
     dataset: str,
-    corrections_dir: UPath,
-    stored_files: Sequence[CorrectionEventFile],
+    events_dir: UPath,
+    stored_files: Sequence[StudioEventFile],
     log: logging.Logger,
-) -> list[CorrectionEventFile]:
-    """Download every event file that bronze does not hold. Return all of them."""
+) -> list[StudioEventFile]:
+    """Download every event file that the asset does not hold. Return all of them."""
     listing = read_event_listing(client=client, export_url=export_url, dataset=dataset)
     reject_changed_event_files(
-        corrections_dir=corrections_dir, stored_files=stored_files, listing=listing
+        events_dir=events_dir, stored_files=stored_files, listing=listing
     )
     event_files = list(stored_files)
     chain = [stored for stored in stored_files if stored.chain_id == listing.chain_id]
@@ -104,13 +109,16 @@ def fetch_new_event_files(
         )
         download_published_file(
             published_file=published_file,
-            bronze_dir=corrections_dir,
+            bronze_dir=events_dir,
             client=client,
             # An event file is one small Parquet file, so its checksum needs no lease.
             disk_lease=NO_DISK_LEASE,
             log=log,
         )
-        stored = CorrectionEventFile(
+        reject_wrong_schema_version(
+            path=events_dir / published_file.path, event_file=event_file
+        )
+        stored = StudioEventFile(
             chain_id=listing.chain_id,
             event_file_id=event_file.event_file_id,
             sequence=event_file.sequence,
@@ -120,6 +128,7 @@ def fetch_new_event_files(
             created_at=event_file.created_at,
             row_count=event_file.row_count,
             file=published_file,
+            schema_version=event_file.schema_version,
         )
         chain.append(stored)
         event_files.append(stored)
@@ -128,39 +137,39 @@ def fetch_new_event_files(
 
 def reject_changed_event_files(
     *,
-    corrections_dir: UPath,
-    stored_files: Sequence[CorrectionEventFile],
+    events_dir: UPath,
+    stored_files: Sequence[StudioEventFile],
     listing: EventListing,
 ) -> None:
     """Fail when a stored file is not what the export and the disk still hold.
 
     A stored file of another chain comes from a database that is gone. The export no
-    longer lists it, and bronze keeps it.
+    longer lists it, and the asset keeps it.
     """
     chain = [stored for stored in stored_files if stored.chain_id == listing.chain_id]
     if len(listing.event_files) < len(chain):
         raise EventChainError(
-            f"The export lists {len(listing.event_files)} event files, and bronze "
+            f"The export lists {len(listing.event_files)} event files, and the asset "
             f"holds {len(chain)} of the same chain. The database lost its log."
         )
     for stored, published in zip(chain, listing.event_files, strict=False):
         pin = stored.file.checksum.value
         if (published.event_file_id, published.sha256) != (stored.event_file_id, pin):
             raise EventChainError(
-                f"Event file {stored.sequence} is {stored.event_file_id} in bronze, "
+                f"Event file {stored.sequence} is {stored.event_file_id} in the asset, "
                 f"and the export now lists {published.event_file_id}."
             )
     for stored in stored_files:
-        path = corrections_dir / stored.file.path
+        path = events_dir / stored.file.path
         if (
             compute_checksum(path=path, kind=ChecksumKind.SHA256)
             != stored.file.checksum.value
         ):
-            raise EventChainError(f"{path} changed after bronze pinned it.")
+            raise EventChainError(f"{path} changed after the asset pinned it.")
 
 
 def reject_broken_event_chain(
-    *, event_file: PublishedEventFile, previous: CorrectionEventFile | None
+    *, event_file: PublishedEventFile, previous: StudioEventFile | None
 ) -> None:
     expected_parent = None if previous is None else previous.event_file_id
     expected_sequence = 1 if previous is None else previous.sequence + 1
@@ -175,7 +184,16 @@ def reject_broken_event_chain(
             f"Event file {event_file.event_file_id} has sequence "
             f"{event_file.sequence}, parent {event_file.parent_event_file_id} and "
             "starts after log entry "
-            f"{event_file.after_log_sequence}. Bronze expects sequence "
+            f"{event_file.after_log_sequence}. The asset expects sequence "
             f"{expected_sequence}, parent {expected_parent}, and log entry "
             f"{expected_after}."
+        )
+
+
+def reject_wrong_schema_version(*, path: UPath, event_file: PublishedEventFile) -> None:
+    version = detect_event_schema_version(read_parquet_schema(path))
+    if version != event_file.schema_version:
+        raise EventChainError(
+            f"Event file {event_file.event_file_id} holds schema version {version}, "
+            f"and the export lists version {event_file.schema_version}."
         )

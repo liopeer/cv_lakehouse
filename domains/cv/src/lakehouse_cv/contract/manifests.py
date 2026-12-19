@@ -18,7 +18,7 @@ from lakehouse_cv.contract.split_roles import SplitRole
 SILVER_MANIFEST = "_silver.json"
 EMBEDDINGS_MANIFEST = "_embeddings.json"
 GOLD_MANIFEST = "_gold.json"
-CORRECTIONS_MANIFEST = "_corrections.json"
+STUDIO_EVENTS_MANIFEST = "_events.json"
 RELEASE_MANIFEST = "_release.json"
 # The copy of the manifest inside a build directory. A run writes it after every other
 # file of the build, so a build that holds it is whole.
@@ -27,6 +27,7 @@ CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
+CURATED_MANIFEST = "_curated.json"
 CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 
 
@@ -40,7 +41,7 @@ class CvBronzeManifest(BronzeManifest):
         return {"splits": list(self.splits)}
 
 
-class CorrectionEventFile(BaseModel):
+class StudioEventFile(BaseModel):
     # The LightlyStudio database that logged the events. A new database starts a new
     # chain.
     chain_id: str
@@ -55,6 +56,8 @@ class CorrectionEventFile(BaseModel):
     row_count: int
     # The pin: the size and the checksum that the download verified.
     file: PublishedFile
+    # The version of `contract/studio_events.py` that the file holds.
+    schema_version: int = 1
 
 
 class EventMarker(BaseModel):
@@ -64,11 +67,11 @@ class EventMarker(BaseModel):
     log_sequence: int
 
 
-class CorrectionsManifest(BaseModel):
-    """The curator edits of one dataset, in the order that bronze took them."""
+class StudioEventsManifest(BaseModel):
+    """The event files of one gold group, in the order that the asset pinned them."""
 
-    dataset: str
-    event_files: list[CorrectionEventFile] = Field(default_factory=list)
+    group: str
+    event_files: list[StudioEventFile] = Field(default_factory=list)
 
     @property
     def last_event(self) -> EventMarker | None:
@@ -146,6 +149,20 @@ class SilverManifest(BuildManifest):
     classes_build_id: str | None = None
 
 
+class CuratedManifest(BuildManifest):
+    """The annotation set of the curators. See ADR 0028."""
+
+    code_version: str
+    classes_build_id: str
+    # The data version of `studio/<group>_events` that the build folded, by group.
+    event_builds: dict[str, str]
+    # The build of `media/image_files/<source>` that resolved the files of version 1
+    # events, by image source. Empty without a version 1 event.
+    image_files_builds: dict[str, str] = Field(default_factory=dict)
+    # The last event that the build folded, by group. A group without an event has none.
+    last_events: dict[str, EventMarker] = Field(default_factory=dict)
+
+
 class EmbeddingsManifest(BuildManifest):
     """The vectors of one silver build: one per image, and one per box crop."""
 
@@ -175,38 +192,23 @@ class MediaVectorsManifest(MediaManifest):
 
 
 class GoldSplit(BaseModel):
+    """A split of a release of the format 1, before the gold groups."""
+
     split: str
     role: SplitRole
-    # Relative to the lake root, so gold names a pixel on any machine and in any store.
     image_root: str
 
 
 class GoldDataset(BaseModel):
+    """A dataset of a release of the format 1, before the gold groups."""
+
     dataset: str
     license: str
     commercial_use: bool
     silver_code_version: str
     silver_build_id: str
-    # The last curator edit that gold holds. The sync leaves a box with a later edit.
     last_event: EventMarker | None = None
     splits: list[GoldSplit]
-
-
-class GoldManifest(BuildManifest):
-    """The pointer to the gold build that a reader takes.
-
-    Gold has no versions. It is the latest pure function of silver, and a rebuild from
-    the same silver gives the same rows.
-    """
-
-    # When the run happened. A fact about the run, and not about the data.
-    built_at: datetime
-    code_version: str
-    datasets: list[GoldDataset]
-    # The build of config/classes, and the target classes that gold holds. Empty for a
-    # build before gold read the classes.
-    classes_build_id: str | None = None
-    target_classes: list[GoldClass] = Field(default_factory=list)
 
 
 class GoldInput(BaseModel):
@@ -245,8 +247,22 @@ class ReleaseFile(BaseModel):
     sha256: str
 
 
+class ReleaseGroup(BaseModel):
+    """One gold group as a release took it."""
+
+    group: str
+    gold_build_id: str
+    gold_code_version: str
+    inputs: list[GoldInput]
+
+
+# The format of the releases of the gold groups. A release of the format 1 holds files
+# per dataset and split, and the API no longer serves it.
+RELEASE_FORMAT_VERSION = 2
+
+
 class ReleaseManifest(BaseModel):
-    """One frozen copy of the val and test rows of every dataset.
+    """One frozen copy of the val and test rows of every gold group.
 
     A benchmark names the release it ran on, so two results on one release compare.
     The manifest says what the release was built from, and pins every file. An eval
@@ -255,12 +271,15 @@ class ReleaseManifest(BaseModel):
 
     release: int
     created_at: datetime
-    gold_build_id: str
-    gold_code_version: str
-    # The datasets as gold held them, with only their val and test splits. Each names
-    # the silver build that it came from.
-    datasets: list[GoldDataset]
+    format_version: int = 1
     files: list[ReleaseFile]
+    # The format 2: the groups, and the digest of the sorted rows of every file.
+    groups: list[ReleaseGroup] = Field(default_factory=list)
+    rows_fingerprint: str | None = None
+    # The format 1: the gold build and the datasets as gold held them.
+    gold_build_id: str | None = None
+    gold_code_version: str | None = None
+    datasets: list[GoldDataset] = Field(default_factory=list)
 
 
 class SettingsManifest(BuildManifest):
