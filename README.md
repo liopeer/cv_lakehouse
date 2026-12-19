@@ -183,6 +183,9 @@ run logs it under `dropped_reasons`.
 
 ### Embeddings
 
+The plan replaces these assets with the media vectors, see [Media](#media). Gold and the
+gold API read the silver embeddings until the next milestone switches them to media.
+
 The asset `silver/<dataset>_embeddings` embeds the current silver build. Every image gets
 one MobileCLIP-S0 vector, and so does every box, cropped to its own pixels. The vectors
 are 512 float32 and L2 normalised, so a cosine similarity is a dot product.
@@ -226,6 +229,40 @@ the next run takes every closed part. The cache never shrinks. Deleting it embed
 vector again, and changes none. The run log reports the progress of each step once a
 minute, with the rate and the time left.
 
+### Media
+
+The group `media` holds the facts about the pixels. The key of an image is the sha256 of
+its bytes, so the same file in two sources is one image. See
+[ADR 0024](docs/adr/0024-images-are-keyed-by-their-bytes.md).
+
+| Asset | Content |
+| --- | --- |
+| `media/image_files/<source>` | Every image file of a bronze source, with its size and sha256. |
+| `media/images` | One row per sha256: width, height, format, EXIF orientation, pHash. |
+| `media/image_embeddings` | One MobileCLIP vector per image, by sha256. |
+| `media/crop_embeddings` | One vector per crop of a silver box, by sha256 and crop. |
+| `media/near_duplicates` | Pairs of images of two pixel groups with a close pHash. |
+
+`media/image_files/<source>` reads each file once. A memo per pinned bronze file holds
+the rows, so a later run reads only a new file. Every run lists the files again. A file
+that is gone, or whose size changed, fails the run. A file that Pillow cannot read gets
+an error in `media/images`, and no vector.
+
+The width and the height are as stored. The lake does not apply the EXIF orientation.
+The pHash is the DCT of the 32x32 grey image, 64 bits.
+
+The vectors are keyed by the sha256, the crop, the model and the version. The version
+holds the preprocessing that the Triton server reports, such as `pillow-torchvision-1`.
+That needs Triton 0.5.0 or newer. The first run copies the vectors of the silver caches
+when the server reports the preprocessing that made them. It embeds a sample of them
+again, and fails when one differs.
+
+A pixel group is the annotation sets on the same pixels: `coco` holds COCO, LVIS and
+COCO-WholeBody, and `open_images` holds Open Images and TextOCR. The near duplicates pair
+two images of two groups whose pHashes differ by at most 6 bits. The search is exact.
+A pair holds the cosine of the two image vectors once `media/image_embeddings` has a
+build.
+
 ### The classes
 
 Silver writes a WordNet 3.0 synset in `class_name`, such as `person.n.01` or
@@ -248,6 +285,24 @@ A category without a row falls to `other.n.01`. Silver keeps the box, and the ch
 `classes_are_mapped` warns. A change of `source_class_map.csv` rebuilds the silver of
 that set only. A change of `target_classes.csv` rebuilds gold only, when each target
 is already a class.
+
+A `part_of` edge names a part box that lies inside a parent box. The edges:
+
+| Part | Parent |
+| --- | --- |
+| `eye.n.01`, `nose.n.01`, `mouth.n.02` | `face.n.01` |
+| `face.n.01`, `ear.n.01` | `head.n.01` |
+| `head.n.01`, `hand.n.01` | `person.n.01` |
+| `wheel.n.01`, `license_plate.n.01` | `motor_vehicle.n.01` |
+| `wheel.n.01` | `bicycle.n.01` |
+
+An edge also holds for the is_a descendants of each end. The hands of COCO-WholeBody,
+`left.n.03` and `right.n.05`, are `hand.n.01`. `part_of` never merges two boxes. No
+asset reads the edges yet. A later change checks the parts in gold.
+
+The asset `config/classes` fails when an edge names a name that is not a class. It
+also fails on a cycle of one relation, and on a cycle over `is_a` and `part_of`
+together. See [ADR 0033](docs/adr/0033-is-a-and-part-of-form-no-cycle-together.md).
 
 ### Coverage
 
@@ -313,6 +368,14 @@ model, to `config/<name>/builds/<sha256>/settings.json`. The sha256 is the data 
 so a comment rebuilds nothing. The sensor `settings_sensor` starts stopped. Once turned
 on, it runs an asset when the content of its file changes, and adds a partition for each
 new spec.
+
+### Class embeddings
+
+The asset `config/class_embeddings` embeds each class as text with the MobileCLIP text
+encoder. Each class gets the prompt `a photo of a <display name>`. A WordNet class with a gloss
+also gets `a photo of a <display name>, <gloss>`. The asset writes one vector per class
+and prompt to `config/class_embeddings/builds/<id>/class_embeddings.parquet`. A new build
+fails when the Triton server does not answer. No export reads it.
 
 ### The datasets
 
@@ -509,6 +572,9 @@ $CV_LAKEHOUSE_ROOT/
   config/coverage_rules/
     _coverage_rules.json             the current build, and the build of the classes
     builds/<id>/coverage_rules.parquet   one row per set and class, with `*` expanded
+  config/class_embeddings/
+    _class_embeddings.json           the current build, and the build of the classes
+    builds/<id>/class_embeddings.parquet  one text vector per class and prompt
   bronze/<dataset>/            a manual download, or only the manifest of a linked copy
     _bronze.json                 every published file, with its URL and checksum
   studio/<group>_events/         the edits and reviews of the curators of one gold group
@@ -530,6 +596,14 @@ $CV_LAKEHOUSE_ROOT/
     builds/<id>/embeddings/<split>.parquet       one vector per image, by image_id
     builds/<id>/crop_embeddings/<split>.parquet  one vector per box crop, by box_id
     cache/<code version>/            one vector per key, for every build
+  media/image_files/<source>/
+    _media.json                      the current build
+    builds/<id>/image_files.parquet  one row per file, by file name
+    builds/<id>/images.parquet       one row per sha256
+    cache/<version>/<pinned file>/   the memo of the files of one pinned file
+  media/images/builds/<id>/images.parquet          one row per sha256 of every source
+  media/<image|crop>_embeddings/builds/<id>/vectors.parquet   sorted by sha256
+  media/near_duplicates/builds/<id>/near_duplicates.parquet  one row per pair
   gold/
     _gold.json                       the current build, and its datasets
     builds/<id>/images/<dataset>/<split>.parquet   one row per image
@@ -664,6 +738,8 @@ ops:
    synset in `config/source_class_map.csv`, and add a row to `config/coverage_rules.csv`.
 3. Register it in `sources/source_registry.py`. Its bronze and silver assets then
    appear on their own.
+4. If the source holds images, add it to `PIXEL_GROUP_BY_IMAGE_SOURCE` in
+   `contract/pixel_groups.py`. Its asset `media/image_files/<source>` then appears.
 
 If the dataset publishes annotations only, over the images of another source, inherit
 `AnnotationOnlySource` instead. Set `image_source_name` to the source whose bronze holds
