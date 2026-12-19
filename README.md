@@ -297,7 +297,8 @@ claim on a category without a synset drops, and the run metadata counts it. The 
 on a box of a class that the publisher claims absent.
 
 A reader resolves a claim in this order: the claim of the image, then the rule of the
-set, else unknown. Gold and the exports do not read the claims yet.
+set, else unknown. The gold groups join the claims of their sets per image. See
+[The gold groups](#the-gold-groups).
 
 ### Settings
 
@@ -391,6 +392,53 @@ ops:
   gold__current:
     config:
       datasets: [pp4av]
+```
+
+### The gold groups
+
+The assets `gold/<group>` merge the sets of each pixel group by trust. They replace
+`gold/current` once the gold API, the eval releases and the sync read them. See
+[ADR 0026](docs/adr/0026-gold-is-the-trust-merge.md).
+
+| Group | Sets |
+| --- | --- |
+| coco | coco, lvis, coco_wholebody |
+| open_images | open_images, textocr |
+| hiertext | hiertext |
+| wider_face | wider_face |
+| pp4av | pp4av |
+
+- The key of an image is `image_key`, the sha256 of its file in `media/image_files`.
+- An image of one set passes through. An image of two or more sets goes through the
+  merge: the boxes of the sets match by IoU, and the most trusted member gives the
+  geometry. No box moves, and no box drops because another set lacks it.
+- A box keeps its synset. The exports collapse the synsets to their targets.
+- `members` lists the silver boxes of a merged box, and `contested` marks a box that a
+  more trusted set does not confirm.
+
+| File | Rows |
+| --- | --- |
+| `images.parquet` | one per image: its role, its silver copies in `source_roles`, its file and licence |
+| `boxes.parquet` | one per merged box, with its members and its resolution |
+| `coverage.parquet` | one per image and class that a set claims exhaustive, absent or partial |
+| `findings.parquet` | one per finding to check, such as a contested box |
+
+```bash
+build=$(jq -r .build_id "$CV_LAKEHOUSE_ROOT/gold/coco/_gold.json")
+duckdb -c "select resolution, count(*)
+           from read_parquet('$CV_LAKEHOUSE_ROOT/gold/coco/builds/$build/boxes.parquet')
+           group by all"
+```
+
+A group needs the silver of its sets, `config/trust`, `config/classes`,
+`config/coverage_rules` and `media/image_files/<source>`. A lake that holds only some
+sets names them in the run config:
+
+```yaml
+ops:
+  gold__coco:
+    config:
+      datasets: [coco]
 ```
 
 ### Eval releases

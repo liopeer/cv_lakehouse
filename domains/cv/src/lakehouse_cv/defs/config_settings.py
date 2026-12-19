@@ -9,6 +9,7 @@ data version is the sha256 of that content. See ADR 0025.
 """
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import dagster as dg
@@ -24,6 +25,7 @@ from lakehouse_cv.contract.deployment_settings import (
     StudioClassSettings,
     TrustSettings,
 )
+from lakehouse_cv.defs.gold_keys import GOLD_GROUP_KEYS
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.upstream_builds import DATA_VERSION_TAG
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
@@ -189,6 +191,7 @@ def request_changed_settings(
     model: type[BaseModel],
     key: dg.AssetKey,
     partition: str | None = None,
+    downstream: Sequence[dg.AssetKey] = (),
 ) -> list[dg.RunRequest]:
     try:
         new_sha = read_settings_file(path=path, model=model).canonical_sha256
@@ -203,7 +206,7 @@ def request_changed_settings(
     return [
         dg.RunRequest(
             run_key=f"{name}:{new_sha}:{old_sha}",
-            asset_selection=[key],
+            asset_selection=[key, *downstream],
             partition_key=partition,
         )
     ]
@@ -214,7 +217,7 @@ def request_changed_settings(
     name="settings_sensor",
     minimum_interval_seconds=60,
     default_status=dg.DefaultSensorStatus.STOPPED,
-    target=[TRUST_KEY, STUDIO_KEY, EXPORT_SPECS_KEY],
+    target=[TRUST_KEY, STUDIO_KEY, EXPORT_SPECS_KEY, *GOLD_GROUP_KEYS.values()],
     description=(
         "Materialize a settings asset when the canonical content of its mounted file "
         "changes, and add a partition for each new export spec."
@@ -233,6 +236,7 @@ def settings_sensor(
             path=settings_root / TRUST_FILE,
             model=TrustSettings,
             key=TRUST_KEY,
+            downstream=list(GOLD_GROUP_KEYS.values()),
         ),
         *request_changed_settings(
             context=context,
