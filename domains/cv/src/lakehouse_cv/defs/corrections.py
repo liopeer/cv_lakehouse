@@ -18,12 +18,12 @@ from upath import UPath
 
 from lakehouse_core.column_schemas import build_column_schema
 from lakehouse_core.manifest_files import read_manifest, write_manifest
-from lakehouse_cv.contract.correction_actions import EVENT_SCHEMA
 from lakehouse_cv.contract.manifests import (
     CORRECTIONS_MANIFEST,
     CorrectionsManifest,
     EventMarker,
 )
+from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V1
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.correction_events import (
@@ -123,7 +123,7 @@ def build_corrections_asset(name: str) -> dg.AssetsDefinition:
         # A box has one row per edit, so the events have no key.
         metadata={
             "events_schema": dg.MetadataValue.table_schema(
-                build_column_schema(EVENT_SCHEMA)
+                build_column_schema(EVENT_SCHEMA_V1)
             )
         },
     )

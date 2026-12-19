@@ -40,6 +40,7 @@ from lakehouse_cv.contract.silver_tables import (
     coverage_file,
     images_file,
 )
+from lakehouse_cv.contract.studio_events import LEGACY_LABEL_CLASSES
 from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
 from lakehouse_cv.defs.corrections import (
     build_corrections_key,
@@ -56,10 +57,7 @@ from lakehouse_cv.transforms.class_tables import (
     read_class_tables,
     select_class_by_source,
 )
-from lakehouse_cv.transforms.correction_overlay import (
-    LEGACY_LABEL_CLASSES,
-    CorrectionOverlay,
-)
+from lakehouse_cv.transforms.correction_overlay import CorrectionOverlay
 from lakehouse_cv.transforms.layer_builds import (
     derive_build_id,
     discard_build,

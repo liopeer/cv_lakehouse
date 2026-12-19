@@ -59,6 +59,8 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0024](0024-images-are-keyed-by-their-bytes.md) | Images are keyed by their bytes |
 | [0025](0025-settings-live-in-the-deployment-repo.md) | The settings live in the deployment repository |
 | [0026](0026-gold-is-the-trust-merge.md) | Gold is the trust merge of the sets on the same pixels |
+| [0027](0027-export-specs-and-releases.md) | Export specs collapse gold to target classes, sample disjoint splits, and release COCO JSON |
+| [0028](0028-curator-edits-and-reviews-are-an-annotation-set.md) | Curator edits and reviews are an annotation set |
 | [0031](0031-coverage-rules-and-publisher-claims.md) | Coverage rules name the classes of a set, and silver writes the claims of the publisher as published |
 | [0032](0032-silver-writes-synsets.md) | Silver writes synsets, and gold collapses them to the target synsets by is_a until the merge |
 | [0033](0033-is-a-and-part-of-form-no-cycle-together.md) | The is_a and part_of edges form no cycle together |

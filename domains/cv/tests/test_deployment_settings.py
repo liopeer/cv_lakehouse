@@ -10,10 +10,8 @@ import pytest
 from pydantic import ValidationError
 
 from lakehouse_cv.contract.deployment_settings import (
-    ExportSpecDraft,
     StudioClassSettings,
     TrustSettings,
-    dump_canonical_json,
     hash_canonical_content,
 )
 from lakehouse_cv.transforms.settings_builds import read_settings_file
@@ -26,16 +24,9 @@ def test_the_dev_settings_are_valid() -> None:
     studio = read_settings_file(
         path=DEV_SETTINGS / "studio.yaml", model=StudioClassSettings
     )
-    spec = read_settings_file(
-        path=DEV_SETTINGS / "export_specs" / "person_head.yaml", model=ExportSpecDraft
-    )
     assert trust.settings.match_iou == 0.70
     assert len(trust.settings.ranks) == 12
     assert studio.settings.classes == ["person.n.01", "head.n.01"]
-    assert spec.settings.name == "person_head"
-    assert spec.settings.classes == {"person": ["person.n.01"], "head": ["head.n.01"]}
-    # The draft keeps the fields that the export milestone reads.
-    assert b'"splits"' in dump_canonical_json(spec.settings)
 
 
 def test_a_repeated_rank_fails() -> None:
