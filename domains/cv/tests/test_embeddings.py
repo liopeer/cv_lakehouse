@@ -60,6 +60,43 @@ def test_embed_crops_sends_the_four_crop_tensors(
     assert request["CROP_HEIGHT"] == [4]
 
 
+def test_embed_texts_sends_one_text_tensor(monkeypatch: pytest.MonkeyPatch) -> None:
+    embedder, client = _embedder(monkeypatch)
+
+    embeddings = embedder.embed_texts(["a photo of a person", "a photo of a café"])
+
+    assert embeddings.shape == (2, EMBEDDING_DIMENSION)
+    assert embeddings.dtype == np.float32
+    (request,) = client.requests
+    assert list(request) == ["TEXT"]
+    assert request["TEXT"] == [
+        b"a photo of a person",
+        "a photo of a café".encode(),
+    ]
+
+
+def test_many_texts_become_several_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    embedder, client = _embedder(monkeypatch)
+    count = ITEMS_PER_REQUEST + 1
+
+    embeddings = embedder.embed_texts([f"text {index}" for index in range(count)])
+
+    assert embeddings.shape == (count, EMBEDDING_DIMENSION)
+    assert [len(request["TEXT"]) for request in client.requests] == [
+        ITEMS_PER_REQUEST,
+        1,
+    ]
+
+
+def test_no_text_sends_no_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    embedder, client = _embedder(monkeypatch)
+
+    embeddings = embedder.embed_texts([])
+
+    assert embeddings.shape == (0, EMBEDDING_DIMENSION)
+    assert client.requests == []
+
+
 def test_more_items_than_a_chunk_become_several_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -90,3 +127,21 @@ def test_a_wrong_embedding_count_raises(monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(expected_exception=ValueError, match="shape"):
         embedder.embed_images(["/lake/a.jpg", "/lake/b.jpg"])
+
+
+def test_the_preprocessing_comes_from_the_model_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder, _ = _embedder(monkeypatch)
+
+    assert embedder.read_preprocessing() == "pillow-torchvision-1"
+
+
+def test_a_server_that_reports_no_preprocessing_is_too_old(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder, client = _embedder(monkeypatch)
+    client.preprocessing = None
+
+    with pytest.raises(expected_exception=ValueError, match="triton >= 0.5.0"):
+        embedder.read_preprocessing()

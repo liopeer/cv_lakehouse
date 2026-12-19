@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, Self
 
 from lakehouse_cv.contract.class_tree import ClassTree, TreeRelation
@@ -123,6 +123,10 @@ class TrustPolicy:
     uplift_iou_default: float
     match_iou_overrides: Mapping[str, float]
     uplift_iou_overrides: Mapping[str, float]
+    # The matcher asks for the same classes on every pair of boxes.
+    _cache: dict[tuple[str, str, str], float] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def from_settings(
@@ -179,9 +183,14 @@ class TrustPolicy:
     def rank(self, *, dataset: str, class_name: str) -> float:
         if dataset == CURATED_DATASET:
             return math.inf
-        ranks = self.class_ranks.get(dataset, {})
-        root = self.tree.nearest_ancestor_or_self(name=class_name, candidates=ranks)
-        return ranks[root] if root is not None else self.default_ranks[dataset]
+        key = ("rank", dataset, class_name)
+        if key not in self._cache:
+            ranks = self.class_ranks.get(dataset, {})
+            root = self.tree.nearest_ancestor_or_self(name=class_name, candidates=ranks)
+            self._cache[key] = (
+                ranks[root] if root is not None else self.default_ranks[dataset]
+            )
+        return self._cache[key]
 
     def match_iou(self, *, first: str, second: str) -> float:
         """Take the override of the more specific class. Siblings take the higher."""
@@ -193,12 +202,17 @@ class TrustPolicy:
         return max(self._find_match_iou(first), self._find_match_iou(second))
 
     def uplift_iou(self, class_name: str) -> float:
-        root = self.tree.nearest_ancestor_or_self(
-            name=class_name, candidates=self.uplift_iou_overrides
-        )
-        return (
-            self.uplift_iou_default if root is None else self.uplift_iou_overrides[root]
-        )
+        key = ("uplift_iou", "", class_name)
+        if key not in self._cache:
+            root = self.tree.nearest_ancestor_or_self(
+                name=class_name, candidates=self.uplift_iou_overrides
+            )
+            self._cache[key] = (
+                self.uplift_iou_default
+                if root is None
+                else self.uplift_iou_overrides[root]
+            )
+        return self._cache[key]
 
     def match_threshold(self) -> MatchThreshold:
         def _threshold(first: MatchBox, second: MatchBox) -> float:
@@ -207,12 +221,17 @@ class TrustPolicy:
         return _threshold
 
     def _find_match_iou(self, class_name: str) -> float:
-        root = self.tree.nearest_ancestor_or_self(
-            name=class_name, candidates=self.match_iou_overrides
-        )
-        return (
-            self.match_iou_default if root is None else self.match_iou_overrides[root]
-        )
+        key = ("match_iou", "", class_name)
+        if key not in self._cache:
+            root = self.tree.nearest_ancestor_or_self(
+                name=class_name, candidates=self.match_iou_overrides
+            )
+            self._cache[key] = (
+                self.match_iou_default
+                if root is None
+                else self.match_iou_overrides[root]
+            )
+        return self._cache[key]
 
 
 def merge_image(
@@ -391,10 +410,7 @@ def _find_contesting_set(
     A claim on a class holds for its is_a descendants, unless they have their own.
     """
     own_rank = policy.rank(dataset=box.dataset, class_name=box.class_name)
-    chain = sorted(
-        [box.class_name, *policy.tree.is_a_ancestors(box.class_name)],
-        key=lambda name: -len(policy.tree.is_a_ancestors(name)),
-    )
+    chain = _list_is_a_chain(tree=policy.tree, name=box.class_name)
     contesting = []
     for dataset in sorted(policy.set_names - {box.dataset}):
         rank = policy.rank(dataset=dataset, class_name=box.class_name)
@@ -412,3 +428,17 @@ def _find_contesting_set(
         if status == CoverageStatus.EXHAUSTIVE:
             contesting.append((-rank, dataset))
     return min(contesting)[1] if contesting else None
+
+
+def _list_is_a_chain(*, tree: ClassTree, name: str) -> list[str]:
+    """List the class and its is_a ancestors by the steps up, then by name."""
+    chain: list[str] = []
+    level = {name}
+    seen: set[str] = set()
+    while level:
+        chain += sorted(level)
+        seen |= level
+        level = {
+            parent for child in level for parent in tree.is_a_parents.get(child, ())
+        } - seen
+    return chain

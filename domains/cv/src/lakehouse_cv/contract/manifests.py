@@ -27,6 +27,7 @@ CLASSES_MANIFEST = "_classes.json"
 MEDIA_MANIFEST = "_media.json"
 COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
+CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -107,6 +108,20 @@ class CoverageRulesManifest(BuildManifest):
     classes_build_id: str
 
 
+class GoldClass(BaseModel):
+    class_name: str
+    display_name: str
+
+
+class ClassEmbeddingsManifest(BuildManifest):
+    """The text vectors of the classes of one build."""
+
+    code_version: str
+    classes_build_id: str
+    embedding_model: str
+    embedding_version: str
+
+
 class SilverManifest(BuildManifest):
     """One normalized dataset.
 
@@ -125,6 +140,8 @@ class SilverManifest(BuildManifest):
     splits: list[str]
     # The last curator edit that this silver folded, or None for the bare source.
     last_event: EventMarker | None = None
+    # The build of config/classes that this silver read. None before silver read it.
+    classes_build_id: str | None = None
 
 
 class EmbeddingsManifest(BuildManifest):
@@ -184,6 +201,10 @@ class GoldManifest(BuildManifest):
     built_at: datetime
     code_version: str
     datasets: list[GoldDataset]
+    # The build of config/classes, and the target classes that gold holds. Empty for a
+    # build before gold read the classes.
+    classes_build_id: str | None = None
+    target_classes: list[GoldClass] = Field(default_factory=list)
 
 
 class ReleaseFile(BaseModel):

@@ -205,8 +205,6 @@ SPEC = DatasetSpec(
         "validation": SplitRole.VAL,
         "test": SplitRole.TEST,
     },
-    category_map={WORD: "text"},
-    default_class="other",
     notes=(
         "Dense text on Open Images photos at up to 1600 px. A derived label set is "
         "CC-BY-SA-4.0."
@@ -217,6 +215,7 @@ SPEC = DatasetSpec(
 class HierTextSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
+    image_archives = ("train.tgz", "validation.tgz", "test.tgz")
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)

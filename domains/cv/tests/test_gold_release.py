@@ -20,7 +20,7 @@ from lakehouse_cv.defs import silver as silver_defs
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.gold_api.app import create_app
 from lakehouse_cv.sources.source_registry import SOURCE_BY_NAME
-from lakehouse_cv.transforms.gold_build import build_gold, read_gold_manifest
+from lakehouse_cv.transforms.gold_build import read_gold_manifest
 from lakehouse_cv.transforms.gold_release import (
     IdenticalReleaseError,
     find_changed_release_files,
@@ -30,10 +30,10 @@ from lakehouse_cv.transforms.gold_release import (
 )
 from tests.lake_runs import (
     DATASETS,
+    build_fixture_gold,
     find_silver_files,
     materialize_assets,
-    materialize_bronze_links,
-    read_silver_build_ids,
+    materialize_inputs,
 )
 
 SPECS = [source.spec for source in SOURCE_BY_NAME.values()]
@@ -42,7 +42,7 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 @pytest.fixture
 def gold_lake(lake: CvLakeResource, bronze_sources: dict[str, Path]) -> CvLakeResource:
-    materialize_bronze_links(lake=lake, sources=bronze_sources)
+    materialize_inputs(lake=lake, sources=bronze_sources)
     materialize_assets(
         lake=lake, assets=[silver_defs.build_silver_asset(name) for name in DATASETS]
     )
@@ -51,13 +51,9 @@ def gold_lake(lake: CvLakeResource, bronze_sources: dict[str, Path]) -> CvLakeRe
 
 
 def _build_gold(lake: CvLakeResource, code_version: str = "test") -> None:
-    build_gold(
-        store=lake.store,
-        paths=lake.paths,
+    build_fixture_gold(
+        lake=lake,
         specs=SPECS,
-        silver_build_ids=read_silver_build_ids(
-            lake=lake, names=[spec.name for spec in SPECS]
-        ),
         code_version=code_version,
         built_at=NOW,
     )
@@ -259,3 +255,28 @@ def test_a_release_holds_no_vector(gold_lake: CvLakeResource) -> None:
     _release(gold_lake)
 
     assert client.get(url="/v1/embeddings", params={"release": "1"}).status_code == 400
+
+
+def test_a_release_from_before_the_synsets_still_serves(
+    gold_lake: CvLakeResource,
+) -> None:
+    """A release before the synsets holds `class_id`, and the current gold does not."""
+    _release(gold_lake)
+    path = gold_lake.paths.gold_release_dir(1) / "boxes/wider_face/val.parquet"
+    table = pq.read_table(path)
+    old = table.set_column(
+        table.schema.get_field_index("class_name"),
+        "class_name",
+        pa.array(["face"] * table.num_rows, type=pa.string()),
+    ).append_column("class_id", pa.array([0] * table.num_rows, type=pa.int32()))
+    # A release file is read only.
+    Path(str(path)).chmod(0o644)
+    pq.write_table(table=old, where=path)
+    client = TestClient(create_app(gold_lake.store))
+
+    response = client.get(url="/v1/boxes", params={"release": "1"})
+
+    assert response.status_code == 200, response.text
+    rows = response.json()["rows"]
+    assert {"face", "person.n.01"} <= {row["class_name"] for row in rows}
+    assert all("class_id" not in row for row in rows)
