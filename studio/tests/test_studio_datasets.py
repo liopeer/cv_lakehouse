@@ -4,43 +4,41 @@
 #
 
 from cv_lakehouse_studio.gold_client import GoldSlice
+from cv_lakehouse_studio.staging import derive_studio_id
 from cv_lakehouse_studio.studio_datasets import StudioDataset, plan_studio_datasets
-from tests.fakes import DATASET, FakeGoldClient, make_image
+from tests.fakes import DATASET, GROUP, FakeGoldClient, make_image
 
 
 def _plan(client: FakeGoldClient, max_images: int) -> list[StudioDataset]:
-    (dataset,) = client.read_meta().datasets
-    return plan_studio_datasets(client=client, dataset=dataset, max_images=max_images)
+    (group,) = client.read_meta().groups
+    return plan_studio_datasets(client=client, group=group, max_images=max_images)
 
 
-def test_a_dataset_at_the_cap_stays_one_studio_dataset() -> None:
+def test_a_group_at_the_cap_stays_one_studio_dataset() -> None:
     assert _plan(client=FakeGoldClient(), max_images=2) == [
-        StudioDataset(name=DATASET, gold_slice=GoldSlice(dataset=DATASET))
+        StudioDataset(name="gold.faces", gold_slice=GoldSlice(group=GROUP))
     ]
 
 
-def test_a_dataset_over_the_cap_is_split_by_split() -> None:
-    assert [studio.name for studio in _plan(FakeGoldClient(), max_images=1)] == [
-        "faces.train",
-        "faces.validation",
-    ]
-
-
-def test_a_split_over_the_cap_is_split_into_shards() -> None:
+def test_a_group_over_the_cap_is_split_into_shards() -> None:
     client = FakeGoldClient(
         more_images=[
-            make_image(file_name=f"{n}.jpg", split="train", image_path=f"t/{n}.jpg")
+            make_image(file_name=f"{n}.jpg", role="train", image_path=f"t/{n}.jpg")
             for n in range(4)
         ]
     )
     plan = _plan(client=client, max_images=2)
 
     assert [studio.name for studio in plan] == [
-        "faces.train.1-of-3",
-        "faces.train.2-of-3",
-        "faces.train.3-of-3",
-        "faces.validation",
+        f"{DATASET}.1-of-3",
+        f"{DATASET}.2-of-3",
+        f"{DATASET}.3-of-3",
     ]
-    assert plan[1].gold_slice == GoldSlice(
-        dataset=DATASET, split="train", shard=1, num_shards=3
-    )
+    assert plan[1].gold_slice == GoldSlice(group=GROUP, shard=1, num_shards=3)
+
+
+def test_a_sample_id_is_a_digest_of_the_group_and_the_key() -> None:
+    first = derive_studio_id(group="coco", key="abc")
+    assert first == derive_studio_id(group="coco", key="abc")
+    assert first != derive_studio_id(group="open_images", key="abc")
+    assert len(first) == 36

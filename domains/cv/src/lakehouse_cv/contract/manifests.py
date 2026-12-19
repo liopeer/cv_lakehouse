@@ -29,6 +29,7 @@ COVERAGE_RULES_MANIFEST = "_coverage_rules.json"
 SETTINGS_MANIFEST = "_settings.json"
 CURATED_MANIFEST = "_curated.json"
 CLASS_EMBEDDINGS_MANIFEST = "_class_embeddings.json"
+EXPORT_MANIFEST = "_export.json"
 
 
 class CvBronzeManifest(BronzeManifest):
@@ -293,3 +294,43 @@ class SettingsManifest(BuildManifest):
     source_file: str
     source_size: int
     source_sha256: str
+
+
+class ExportSplitCounts(BaseModel):
+    """What one split of an export holds, and what the export left out of it."""
+
+    images: int
+    boxes_by_target: dict[str, int]
+    images_by_group: dict[str, int]
+    # The merged gold role of the images. A train split can hold public eval images.
+    images_by_role: dict[str, int]
+    # The image and target pairs without a claim, as the policy saw them.
+    unknown_targets: int
+    # The image and target pairs whose status the export lifted from finer classes.
+    lifted_targets: int
+    joined_boxes: int
+    dropped_too_coarse: int
+    dropped_licence: int
+    dropped_small: int
+    dropped_contested: int
+    contested_kept: int
+
+
+class ExportManifest(BuildManifest):
+    """One build of an export: a COCO JSON file per split. See ADR 0027."""
+
+    built_at: datetime
+    code_version: str
+    spec_name: str
+    # The sha256 of the canonical spec, which is the build id of config/export_specs.
+    spec_build_id: str
+    classes_build_id: str
+    trust_build_id: str
+    gold_build_ids: dict[str, str]
+    # The root that each `file_name` is relative to.
+    lake_root: str
+    # The digest of the sorted rows of every split, without the ids of the builds.
+    fingerprint: str
+    # The target names, in the order of their category ids from 1.
+    targets: list[str]
+    splits: dict[SplitRole, ExportSplitCounts]
