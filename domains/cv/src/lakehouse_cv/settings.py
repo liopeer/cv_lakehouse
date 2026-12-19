@@ -53,9 +53,6 @@ class CvLakePaths(LakePaths):
     def export_spec_dir(self, spec: str) -> UPath:
         return self.config_dir("export_specs") / spec
 
-    def gold_build_dir(self, build_id: str) -> UPath:
-        return build_dir(layer_dir=self.gold_dir(), build_id=build_id)
-
     def gold_group_dir(self, group: str) -> UPath:
         return self.gold_dir() / group
 

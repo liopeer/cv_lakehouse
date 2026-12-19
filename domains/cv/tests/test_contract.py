@@ -5,9 +5,9 @@
 import json
 
 from lakehouse_cv.contract.gold_tables import (
-    GOLD_BOX_SCHEMA,
-    GOLD_IMAGE_SCHEMA,
-    GOLD_TABLES,
+    GOLD_GROUP_TABLES,
+    GROUP_BOX_SCHEMA,
+    GROUP_IMAGE_SCHEMA,
 )
 from lakehouse_cv.contract.manifests import CvBronzeManifest
 from lakehouse_cv.contract.media_tables import MEDIA_TABLES
@@ -43,19 +43,19 @@ def test_a_bronze_manifest_of_release_0_2_still_reads() -> None:
 
 
 def test_every_layer_names_its_tables_once() -> None:
-    for tables in (SILVER_TABLES, CURATED_TABLES, GOLD_TABLES, MEDIA_TABLES):
+    for tables in (SILVER_TABLES, CURATED_TABLES, GOLD_GROUP_TABLES, MEDIA_TABLES):
         names = [table.name for table in tables]
         assert len(set(names)) == len(names)
 
 
 def test_the_specs_hold_the_schemas_that_the_layers_write() -> None:
     silver = {table.name: table.schema for table in SILVER_TABLES}
-    gold = {table.name: table.schema for table in GOLD_TABLES}
+    gold = {table.name: table.schema for table in GOLD_GROUP_TABLES}
     assert silver["images"] is IMAGE_SCHEMA
     assert silver["boxes"] is BOX_SCHEMA
     assert silver["coverage"] is COVERAGE_SCHEMA
-    assert gold["images"] is GOLD_IMAGE_SCHEMA
-    assert gold["boxes"] is GOLD_BOX_SCHEMA
+    assert gold["images"] is GROUP_IMAGE_SCHEMA
+    assert gold["boxes"] is GROUP_BOX_SCHEMA
 
 
 def test_every_media_table_is_keyed_by_the_sha256_of_its_bytes() -> None:

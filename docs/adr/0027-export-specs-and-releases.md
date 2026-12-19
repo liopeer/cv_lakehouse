@@ -83,8 +83,9 @@ lightly-train reads COCO JSON. It joins its image directory and `file_name` with
 22. With `commercial_use`, an image without commercial use is left out. A box without
     commercial use leaves the image, and its target becomes partial there. In `lenient`,
     that target goes to `not_exhaustive_category_ids` when it has no box left.
-23. A box with a side under `min_box_side_px` leaves after the collapse. Its target keeps
-    its status.
+23. A box with a side under `min_box_side_px` leaves after the collapse. Its target
+    becomes partial there, as for a box without commercial use. In `lenient`, that
+    target goes to `not_exhaustive_category_ids` when it has no box left.
 
 ### The sampling
 
@@ -125,6 +126,8 @@ lightly-train reads COCO JSON. It joins its image directory and `file_name` with
 - A lifted head claim says more than Open Images verified. The manifest counts it, so a
   reader sees how many images it holds.
 - `lenient` teaches a missing box as background. It suits a large train split only.
+- A dropped box never teaches background. `strict` leaves out an image with a small box,
+  so a large `min_box_side_px` shrinks the eval splits.
 - A new spec, a new seed or a new count changes the build. The same inputs give the
   same files.
 - A training machine needs the fetch command, or a mount of the lake at the same
