@@ -15,6 +15,7 @@ class Layer(StrEnum):
     BRONZE = "bronze"
     SILVER = "silver"
     GOLD = "gold"
+    MEDIA = "media"
 
 
 @dataclass(frozen=True)

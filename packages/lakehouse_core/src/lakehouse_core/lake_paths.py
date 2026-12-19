@@ -22,3 +22,6 @@ class LakePaths:
 
     def gold_dir(self) -> UPath:
         return self.root / "gold"
+
+    def media_dir(self, name: str) -> UPath:
+        return self.root / "media" / name
