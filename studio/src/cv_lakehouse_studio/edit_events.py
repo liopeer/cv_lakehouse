@@ -260,7 +260,7 @@ edited as (
 )
 select %(box_kind)s, edited.dataset, edited.image_key, edited.sample_id::text,
        edited.log_sequence, box.sample_id is null, box.label,
-       case when box.label ~ '{_SYNSET_PATTERN}' then box.label end,
+       case when lower(box.label) ~ '{_SYNSET_PATTERN}' then lower(box.label) end,
        box.x::float8, box.y::float8, box.width::float8, box.height::float8,
        coalesce(member.members, '{{}}'::text[]), null::text[], null::text[],
        null::text[]
@@ -273,7 +273,8 @@ where edited.dataset = %(dataset)s
 # Every image whose review tag a curator linked or unlinked, as it is now. A linked
 # image is a review: the classes that its dataset shows, the gold box ids of the boxes
 # of the sync on it, and the LightlyStudio ids of the boxes that a curator drew there.
-# An unlinked image takes the review back.
+# An unlinked image takes the review back. A box of the sync that a curator edited
+# gives its LightlyStudio id, as `silver/curated` keys the curated box by that id.
 _REVIEW_EVENT_QUERY = f"""
 with logged as (
     select sample_id as image_id, max(sequence) as log_sequence
@@ -294,7 +295,12 @@ reviewed as (
     where image.dataset = %(dataset)s
 ),
 image_box as (
-    select base.parent_sample_id as image_id, base.sample_id, loaded.box_id
+    select base.parent_sample_id as image_id, base.sample_id,
+           case when exists (
+               select from {SYNC_SCHEMA}.edit_log edit
+               where edit.sample_id = base.sample_id and edit.kind = %(box_kind)s
+           ) then base.sample_id::text else loaded.box_id end as box_id,
+           loaded.sample_id is null as is_drawn
     from annotation_base base
     join object_detection_annotation detection using (sample_id)
     left join {SYNC_SCHEMA}.loaded_group_box loaded using (sample_id)
@@ -307,12 +313,12 @@ select %(review_kind)s, reviewed.dataset, reviewed.image_key,
        case when reviewed.is_linked then coalesce(classes.class_names, '{{}}') end,
        case when reviewed.is_linked then coalesce(
            (select array_agg(box_id order by box_id) from image_box
-            where image_box.image_id = reviewed.image_id and box_id is not null),
+            where image_box.image_id = reviewed.image_id and not is_drawn),
            '{{}}'
        ) end,
        case when reviewed.is_linked then coalesce(
            (select array_agg(sample_id::text order by sample_id) from image_box
-            where image_box.image_id = reviewed.image_id and box_id is null),
+            where image_box.image_id = reviewed.image_id and is_drawn),
            '{{}}'
        ) end
 from reviewed
