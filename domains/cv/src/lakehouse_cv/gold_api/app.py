@@ -55,9 +55,11 @@ from lakehouse_cv.gold_api.row_filters import (
 )
 from lakehouse_cv.gold_api.silver_queries import (
     ServedSilverSet,
+    SilverBuildChangedError,
     SilverViewCache,
     SilverViewFiles,
     count_silver_images,
+    find_served_silver_set,
     list_served_silver_sets,
     list_silver_classes,
     read_silver_page,
@@ -203,19 +205,22 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
             rows=page.rows, next_after=page.next_after, accept=accept
         )
 
-    def locate_silver_view(dataset: str) -> tuple[ServedSilverSet, SilverViewFiles]:
-        served = {item.dataset: item for item in list_served_silver_sets(paths)}
-        if dataset not in served:
+    def locate_silver_view(dataset: str) -> SilverViewFiles:
+        served = find_served_silver_set(paths=paths, name=dataset)
+        if served is None:
             raise HTTPException(
                 status_code=404,
                 detail=f"No silver {dataset} with a build of its image files.",
             )
-        return served[dataset], silver_views.locate(served[dataset])
+        try:
+            return silver_views.locate(served)
+        except SilverBuildChangedError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
 
     def respond_with_silver_rows(
         *, dataset: str, table: str, row_filter: SilverFilter, accept: str | None
     ) -> Response:
-        _, files = locate_silver_view(dataset)
+        files = locate_silver_view(dataset)
         page = read_silver_page(
             store=store,
             files=files,
@@ -357,7 +362,7 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
     def count_silver_view_images(
         dataset: str, selection: Annotated[ShardSelection, Query()]
     ) -> dict[str, int]:
-        _, files = locate_silver_view(dataset)
+        files = locate_silver_view(dataset)
         count = count_silver_images(
             store=store,
             files=files,
@@ -378,7 +383,7 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
 
     @app.get("/v1/silver/{dataset}/classes")
     def list_silver_view_classes(dataset: str) -> list[GoldClass]:
-        _, files = locate_silver_view(dataset)
+        files = locate_silver_view(dataset)
         silver = read_silver_manifest(paths=paths, name=dataset)
         return describe_classes(
             names=list_silver_classes(store=store, files=files),
