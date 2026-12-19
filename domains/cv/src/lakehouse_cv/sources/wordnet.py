@@ -74,7 +74,7 @@ class WordNetSource(PublishedSource[BronzeManifest]):
 
 
 def wordnet_dict_dir(wordnet_dir: UPath) -> UPath:
-    return wordnet_dir / "WordNet-3.0" / "WordNet-3.0" / "dict"
+    return wordnet_dir / "WordNet-3.0" / "dict"
 
 
 def read_noun_synsets(dict_dir: UPath) -> dict[str, NounSynset]:

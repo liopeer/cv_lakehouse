@@ -120,8 +120,6 @@ SPEC = DatasetSpec(
     commercial_use=False,
     splits=SPLITS,
     split_roles={"train": SplitRole.TRAIN, "val": SplitRole.VAL},
-    category_map={FACE.name: "face"},
-    default_class="other",
     notes="Event photography. Strong on small and occluded faces, weak on road scenes.",
 )
 
@@ -129,6 +127,7 @@ SPEC = DatasetSpec(
 class WiderFaceSource(BronzeSource, BoxAttributeSource):
     spec = SPEC
     published_files = PUBLISHED_FILES
+    image_archives = ("WIDER_train.zip", "WIDER_val.zip", "WIDER_test.zip")
 
     def image_root(self, bronze_dir: UPath, split: str) -> UPath:
         _check_split(split)

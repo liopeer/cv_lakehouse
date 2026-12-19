@@ -27,14 +27,22 @@ from labelformat.model.bounding_box import BoundingBox
 from upath import UPath
 
 from lakehouse_core.parquet_files import read_parquet_table
-from lakehouse_cv.contract.class_registry import CanonicalClass
+from lakehouse_cv.contract.class_tree import ClassTree
+from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
 from lakehouse_cv.contract.correction_actions import CorrectionAction
 from lakehouse_cv.contract.silver_tables import BoxOrigin, SilverBox, SilverImage
 from lakehouse_cv.transforms.normalization import clip_to_image
 
-# A label that the class registry does not name lands here, as an unmapped source
-# category does. `source_class` then carries the label.
-UNKNOWN_LABEL_CLASS = CanonicalClass.OTHER
+# The labels of LightlyStudio before silver wrote synsets. An edit event can still hold
+# one.
+LEGACY_LABEL_CLASSES = {
+    "face": "face.n.01",
+    "license_plate": "license_plate.n.01",
+    "head": "head.n.01",
+    "person": "person.n.01",
+    "text": "word.n.01",
+    "other": FALLBACK_CLASS_NAME,
+}
 
 
 Geometry = tuple[float, float, float, float]
@@ -71,11 +79,25 @@ def round_to_pixels(box: SilverBox) -> Geometry:
     return float(x), float(y), float(w), float(h)
 
 
-def fold_event(event: BoxEvent, source: SilverBox | None) -> Correction | None:
+def resolve_label_class(*, label_name: str, classes: ClassTree) -> str | None:
+    """Return the synset of a LightlyStudio label, or None for an unknown label."""
+    name = label_name.lower()
+    if name in classes.names:
+        return name
+    return LEGACY_LABEL_CLASSES.get(name)
+
+
+def fold_event(
+    *, event: BoxEvent, source: SilverBox | None, classes: ClassTree
+) -> Correction | None:
     """Return the correction that an event makes to its source box, or None.
 
     `source` is the box of the untouched source, or None when the source holds no box
     of that id, such as a box that a curator drew.
+
+    A label that names the class of the box, or an is_a ancestor of it, changes
+    nothing. Gold shows a `man.n.01` box as `person.n.01`, so its label in
+    LightlyStudio is the ancestor.
     """
     keys = {"split": event.split, "file_name": event.file_name, "box_id": event.box_id}
     if event.is_deleted:
@@ -91,12 +113,25 @@ def fold_event(event: BoxEvent, source: SilverBox | None) -> Correction | None:
             label_name=event.label_name,
             geometry=event.geometry,
         )
-    label_name = event.label_name if event.label_name != source.class_name else None
+    label_name = (
+        None
+        if event.label_name is None
+        or _keeps_class(label_name=event.label_name, source=source, classes=classes)
+        else event.label_name
+    )
     geometry = event.geometry if event.geometry != round_to_pixels(source) else None
     if label_name is None and geometry is None:
         return None
     return Correction(
         **keys, action=CorrectionAction.UPDATE, label_name=label_name, geometry=geometry
+    )
+
+
+def _keeps_class(*, label_name: str, source: SilverBox, classes: ClassTree) -> bool:
+    label_class = resolve_label_class(label_name=label_name, classes=classes)
+    return label_class == source.class_name or (
+        label_class is not None
+        and classes.is_ancestor(ancestor=label_class, name=source.class_name)
     )
 
 
@@ -107,7 +142,8 @@ class CorrectionOverlay:
     Read them after the write.
     """
 
-    def __init__(self, events: Iterable[BoxEvent]) -> None:
+    def __init__(self, events: Iterable[BoxEvent], *, classes: ClassTree) -> None:
+        self._classes = classes
         # A later event of a box replaces an earlier one.
         self._events = {event.box_id: event for event in events}
         self._events_by_image: dict[tuple[str, str], list[BoxEvent]] = defaultdict(list)
@@ -117,23 +153,26 @@ class CorrectionOverlay:
         self.num_applied = 0
 
     @classmethod
-    def from_event_files(cls, paths: Sequence[UPath]) -> Self:
+    def from_event_files(cls, paths: Sequence[UPath], *, classes: ClassTree) -> Self:
         """Read the event files in order, and each in the order of its log."""
         return cls(
-            BoxEvent(
-                split=row["split"],
-                file_name=row["file_name"],
-                box_id=row["box_id"],
-                is_deleted=row["is_deleted"],
-                label_name=row["label_name"],
-                geometry=(
-                    None
-                    if row["x"] is None
-                    else (row["x"], row["y"], row["w"], row["h"])
-                ),
-            )
-            for path in paths
-            for row in read_parquet_table(path).sort_by("log_sequence").to_pylist()
+            classes=classes,
+            events=(
+                BoxEvent(
+                    split=row["split"],
+                    file_name=row["file_name"],
+                    box_id=row["box_id"],
+                    is_deleted=row["is_deleted"],
+                    label_name=row["label_name"],
+                    geometry=(
+                        None
+                        if row["x"] is None
+                        else (row["x"], row["y"], row["w"], row["h"])
+                    ),
+                )
+                for path in paths
+                for row in read_parquet_table(path).sort_by("log_sequence").to_pylist()
+            ),
         )
 
     def apply_to_silver_images(
@@ -149,7 +188,7 @@ class CorrectionOverlay:
             for event in self._events_by_image.get((split, image.file_name), []):
                 if event.box_id in source_ids:
                     continue
-                addition = fold_event(event=event, source=None)
+                addition = fold_event(event=event, source=None, classes=self._classes)
                 if addition is None or addition.action != CorrectionAction.ADD:
                     continue
                 added = self._build_added_box(addition=addition, image=image)
@@ -165,7 +204,11 @@ class CorrectionOverlay:
 
     def _correct_box(self, box: SilverBox, image: SilverImage) -> SilverBox | None:
         event = self._events.get(box.box_id)
-        correction = None if event is None else fold_event(event=event, source=box)
+        correction = (
+            None
+            if event is None
+            else fold_event(event=event, source=box, classes=self._classes)
+        )
         if correction is None:
             return box
         self.num_applied += 1
@@ -173,13 +216,12 @@ class CorrectionOverlay:
             self.dropped_box_reasons["studio_deleted"] += 1
             return None
         if correction.label_name is not None:
-            canonical_class, source_class = _resolve_label(
+            class_name, source_class = self._resolve_label(
                 label_name=correction.label_name, source_class=box.source_class
             )
             box = dataclasses.replace(
                 box,
-                class_id=canonical_class.value,
-                class_name=canonical_class.class_name,
+                class_name=class_name,
                 source_class=source_class,
                 is_class_corrected=True,
             )
@@ -208,15 +250,14 @@ class CorrectionOverlay:
         clipped = self._clip_geometry(geometry=addition.geometry, image=image)
         if clipped is None:
             return None
-        canonical_class, source_class = _resolve_label(
+        class_name, source_class = self._resolve_label(
             label_name=addition.label_name, source_class=addition.label_name
         )
         return SilverBox(
             box_id=addition.box_id,
             # The caller renumbers every box of the image.
             box_index=0,
-            class_id=canonical_class.value,
-            class_name=canonical_class.class_name,
+            class_name=class_name,
             source_class=source_class,
             x=clipped.xmin,
             y=clipped.ymin,
@@ -224,6 +265,18 @@ class CorrectionOverlay:
             h=clipped.ymax - clipped.ymin,
             origin=BoxOrigin.STUDIO,
         )
+
+    def _resolve_label(self, *, label_name: str, source_class: str) -> tuple[str, str]:
+        """Map a LightlyStudio label onto a synset.
+
+        Return the synset, and what `source_class` holds. A known label keeps what the
+        source called the box. An unknown label falls to `other.n.01` and replaces
+        `source_class`, so the label of the curator is not lost.
+        """
+        class_name = resolve_label_class(label_name=label_name, classes=self._classes)
+        if class_name is None:
+            return FALLBACK_CLASS_NAME, label_name
+        return class_name, source_class
 
     def _clip_geometry(
         self, geometry: tuple[float, float, float, float], image: SilverImage
@@ -237,15 +290,3 @@ class CorrectionOverlay:
         if box is None:
             self.dropped_box_reasons["degenerate_box"] += 1
         return box
-
-
-def _resolve_label(label_name: str, source_class: str) -> tuple[CanonicalClass, str]:
-    """Map a LightlyStudio label onto the class registry.
-
-    Return the class, and what `source_class` holds. A known label keeps what the
-    source called the box. An unknown label replaces it, so the label of the curator
-    is not lost.
-    """
-    if label_name.lower() in CanonicalClass.all_class_names():
-        return CanonicalClass.from_class_name(label_name), source_class
-    return UNKNOWN_LABEL_CLASS, label_name

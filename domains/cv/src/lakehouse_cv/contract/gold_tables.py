@@ -12,7 +12,8 @@ Gold holds no flagged box. Silver keeps a crowd box, a depiction and a region th
 annotators rejected, and gold is where they drop out.
 
 Gold holds only the boxes of the target classes, and only the images that hold one of
-them. Silver keeps every class. See ADR 0018.
+them. A box carries its target: the nearest target class above its silver synset by
+is_a. Silver keeps every synset. See ADR 0018 and ADR 0032.
 """
 
 from __future__ import annotations
@@ -21,16 +22,10 @@ import pyarrow as pa
 from upath import UPath
 
 from lakehouse_core.table_spec import Layer, TableSpec
-from lakehouse_cv.contract.class_registry import CanonicalClass
 from lakehouse_cv.contract.silver_tables import ATTRIBUTE_COLUMNS, EMBEDDING_COLUMN
 
 # A box with one of these set is not in gold, so gold has no column for them.
 FLAG_COLUMNS = ("attr_is_group_of", "attr_is_depiction", "attr_invalid")
-
-# A new class of the registry is a target class, unless it is `other`.
-TARGET_CLASS_NAMES = CanonicalClass.all_class_names() - {
-    CanonicalClass.OTHER.class_name
-}
 
 GOLD_IMAGE_SCHEMA = pa.schema(
     [
@@ -56,7 +51,7 @@ GOLD_BOX_SCHEMA = pa.schema(
         pa.field(name="split", type=pa.string(), nullable=False),
         pa.field(name="role", type=pa.string(), nullable=False),
         pa.field(name="file_name", type=pa.string(), nullable=False),
-        pa.field(name="class_id", type=pa.int32(), nullable=False),
+        # The target synset, such as `person.n.01` for a box of `man.n.01`.
         pa.field(name="class_name", type=pa.string(), nullable=False),
         pa.field(name="source_class", type=pa.string()),
         pa.field(name="x", type=pa.float64(), nullable=False),
