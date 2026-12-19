@@ -40,12 +40,21 @@ TRUST = TrustSettings.model_validate(
             {"dataset": "coco", "class_name": None, "rank": 50},
             {"dataset": "lvis", "class_name": None, "rank": 60},
             {"dataset": "open_images", "class_name": None, "rank": 50},
+            {"dataset": "textocr", "class_name": None, "rank": 50},
+            {"dataset": "coco_wholebody", "class_name": None, "rank": 40},
         ]
     }
 )
 
 
 def build_export_tree() -> ClassTree:
+    tables = build_export_class_tables()
+    return ClassTree.from_tables(
+        classes=tables["classes"], class_edges=tables["class_edges"]
+    )
+
+
+def build_export_class_tables() -> dict[str, pa.Table]:
     names = sorted({name for edge in IS_A_EDGES for name in edge})
     classes = pa.Table.from_pylist(
         mapping=[
@@ -73,7 +82,7 @@ def build_export_tree() -> ClassTree:
         ],
         schema=CLASS_EDGE_SCHEMA,
     )
-    return ClassTree.from_tables(classes=classes, class_edges=edges)
+    return {"classes": classes, "class_edges": edges}
 
 
 def build_person_head_map() -> TargetMap:
