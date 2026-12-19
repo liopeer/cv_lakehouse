@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.14.0](https://github.com/liopeer/cv_lakehouse/compare/v0.13.0...v0.14.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cv:** remove the fold of curator edits from silver ([#119](https://github.com/liopeer/cv_lakehouse/issues/119))
+* **cv:** read studio event files of schema version 2 ([#118](https://github.com/liopeer/cv_lakehouse/issues/118))
+
+### Features
+
+* **cv:** add the box matcher of the trust merge ([#106](https://github.com/liopeer/cv_lakehouse/issues/106)) ([45d16a7](https://github.com/liopeer/cv_lakehouse/commit/45d16a77792abecb5b003bf3924b0514382619a2))
+* **cv:** add the export spec model ([#108](https://github.com/liopeer/cv_lakehouse/issues/108)) ([46c025d](https://github.com/liopeer/cv_lakehouse/commit/46c025d18d61f083cf12aa094b131f21239ec65e))
+* **cv:** merge every annotation set per pixel group into gold ([#116](https://github.com/liopeer/cv_lakehouse/issues/116)) ([92c7572](https://github.com/liopeer/cv_lakehouse/commit/92c75729643100e3852ede7ec1bbe045d76c4739))
+* **cv:** read studio event files of schema version 2 ([#118](https://github.com/liopeer/cv_lakehouse/issues/118)) ([7e74168](https://github.com/liopeer/cv_lakehouse/commit/7e7416838191d6a5f1dc8e08fa51a1c6d7bda62d))
+
+
+### Bug Fixes
+
+* **cv:** read the open images sizes concurrently ([#128](https://github.com/liopeer/cv_lakehouse/issues/128)) ([4708eff](https://github.com/liopeer/cv_lakehouse/commit/4708eff100126d342f9475e9c200085ae402a2a2))
+
+
+### Refactoring
+
+* **cv:** remove the fold of curator edits from silver ([#119](https://github.com/liopeer/cv_lakehouse/issues/119)) ([81f9b8f](https://github.com/liopeer/cv_lakehouse/commit/81f9b8fed5a36249bc6e1eaaf54c7c6e9a308ced))
+
 ## [0.13.0](https://github.com/liopeer/cv_lakehouse/compare/v0.12.0...v0.13.0) (2026-12-19)
 
 
