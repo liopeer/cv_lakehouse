@@ -322,6 +322,28 @@ so a comment rebuilds nothing. The sensor `settings_sensor` starts stopped. Once
 on, it runs an asset when the content of its file changes, and adds a partition for each
 new spec.
 
+### Settings
+
+The deployment repository holds the settings that its owner changes, and mounts them as
+files. See [ADR 0025](docs/adr/0025-settings-live-in-the-deployment-repo.md).
+
+| File | Asset | Content |
+| --- | --- | --- |
+| `trust.yaml` | `config/trust` | The rank of each set per class subtree, and the IoU thresholds of the merge. |
+| `studio.yaml` | `config/studio` | The classes that LightlyStudio shows. |
+| `export_specs/<spec>.yaml` | `config/export_specs`, one partition per spec | One export. |
+
+`CV_LAKEHOUSE_SETTINGS_DIR` names the directory of the settings.
+`CV_LAKEHOUSE_EXPORT_SPECS_DIR` names the directory of the specs, and defaults to
+`<settings_dir>/export_specs`. `make dev` and `make test` use the example in
+`dev/settings/`.
+
+Each asset validates its file and writes the canonical content, the sorted JSON of the
+model, to `config/<name>/builds/<sha256>/settings.json`. The sha256 is the data version,
+so a comment rebuilds nothing. The sensor `settings_sensor` starts stopped. Once turned
+on, it runs an asset when the content of its file changes, and adds a partition for each
+new spec.
+
 ### The datasets
 
 | Dataset | Role | Licence | Commercial |

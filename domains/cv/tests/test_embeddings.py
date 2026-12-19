@@ -90,3 +90,21 @@ def test_a_wrong_embedding_count_raises(monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(expected_exception=ValueError, match="shape"):
         embedder.embed_images(["/lake/a.jpg", "/lake/b.jpg"])
+
+
+def test_the_preprocessing_comes_from_the_model_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder, _ = _embedder(monkeypatch)
+
+    assert embedder.read_preprocessing() == "pillow-torchvision-1"
+
+
+def test_a_server_that_reports_no_preprocessing_is_too_old(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder, client = _embedder(monkeypatch)
+    client.preprocessing = None
+
+    with pytest.raises(expected_exception=ValueError, match="triton >= 0.5.0"):
+        embedder.read_preprocessing()
