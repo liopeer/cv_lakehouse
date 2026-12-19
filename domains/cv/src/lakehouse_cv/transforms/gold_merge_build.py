@@ -197,6 +197,13 @@ def build_gold_group(
     if missing:
         raise ValueError(f"No silver build is given for {missing}.")
     image_sources = sorted({IMAGE_SOURCE_BY_DATASET[name] for name in names})
+    # The licence of an image is the licence of the silver of its image source.
+    unmerged_sources = sorted(set(image_sources) - set(names))
+    if unmerged_sources:
+        raise ValueError(
+            f"Gold {group} takes the licence of an image from its image source, so it "
+            f"needs the silver of {unmerged_sources}."
+        )
     missing_sources = sorted(set(image_sources) - inputs.image_files_build_ids.keys())
     if missing_sources:
         raise ValueError(f"No media/image_files build is given for {missing_sources}.")
@@ -834,25 +841,22 @@ def _register_class_pairs(
             schema=pa.schema([("class_name", pa.string()), ("ancestor", pa.string())]),
         ),
     )
-    edges: list[dict[str, str]] = []
-    pairs: list[dict[str, str]] = []
-    for part, wholes in sorted(tree.part_of_wholes.items()):
+    # A class below two wholes of one part names the edge once.
+    edges: set[tuple[str, str]] = set()
+    pairs: set[tuple[str, str, str]] = set()
+    for part, wholes in tree.part_of_wholes.items():
         parts = [name for name in classes if part in lineage[name]]
-        for whole in sorted(wholes):
+        for whole in wholes:
             for whole_class in (name for name in classes if whole in lineage[name]):
-                edges.append({"edge_part": part, "whole_class": whole_class})
-                pairs += [
-                    {
-                        "part_class": part_class,
-                        "whole_class": whole_class,
-                        "edge_part": part,
-                    }
-                    for part_class in parts
-                ]
+                edges.add((part, whole_class))
+                pairs |= {(part_class, whole_class, part) for part_class in parts}
     connection.register(
         "part_edges",
         pa.Table.from_pylist(
-            mapping=edges,
+            mapping=[
+                {"edge_part": part, "whole_class": whole_class}
+                for part, whole_class in sorted(edges)
+            ],
             schema=pa.schema(
                 [("edge_part", pa.string()), ("whole_class", pa.string())]
             ),
@@ -861,7 +865,14 @@ def _register_class_pairs(
     connection.register(
         "part_pairs",
         pa.Table.from_pylist(
-            mapping=pairs,
+            mapping=[
+                {
+                    "part_class": part_class,
+                    "whole_class": whole_class,
+                    "edge_part": part,
+                }
+                for part_class, whole_class, part in sorted(pairs)
+            ],
             schema=pa.schema(
                 [
                     ("part_class", pa.string()),
