@@ -140,14 +140,13 @@ def _resolve_synset(
 ) -> tuple[CoverageStatus | None, bool]:
     if synset in claims:
         return claims[synset], False
-    nearest = tree.nearest_ancestor_or_self(name=synset, candidates=claims)
-    if nearest is not None:
-        status = claims[nearest]
-        return (
-            CoverageStatus.ABSENT
-            if status == CoverageStatus.ABSENT
-            else CoverageStatus.PARTIAL
-        ), False
+    ancestor_statuses = {
+        claims[name] for name in tree.is_a_ancestors(synset) if name in claims
+    }
+    if CoverageStatus.ABSENT in ancestor_statuses:
+        return CoverageStatus.ABSENT, False
+    if ancestor_statuses:
+        return CoverageStatus.PARTIAL, False
     below = [
         status
         for class_name, status in claims.items()
