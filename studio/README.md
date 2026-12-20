@@ -125,16 +125,22 @@ An export dataset too, such as `person_head_EXPORT.1-of-2`, with its plan in
 ## The export
 
 The sync image also serves the edits and the reviews of the curators, for the
-lakehouse asset `studio/<group>_events`. See
-[ADR 0028](../docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
+lakehouse assets `studio/<group>_events` and `studio/export_events`. See
+[ADR 0028](../docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md) and
+[ADR 0029](../docs/adr/0029-an-export-is-edited-through-the-curated-set.md).
 
 | Endpoint | Answer |
 | --- | --- |
+| `GET /v1/datasets` | the gold datasets and the export datasets that the sync planned, without their shards |
 | `GET /v1/datasets/{dataset}/events` | the chain of this database, and every event file with its size and SHA-256 |
 | `GET /v1/datasets/{dataset}/events/{id}/events.parquet` | one event file |
 
-- Only a gold dataset, `gold.<group>`, has events. A read-only dataset and a dataset
-  from before the groups answer 404.
+- Only a gold dataset, `gold.<group>`, and an export dataset, `<spec>_EXPORT`, have
+  events. A read-only dataset, a shard name and a dataset from before the groups answer
+  404.
+- A label of an export takes the root synset of its target, from
+  `lakehouse_sync.dataset_label`. A review of an export image holds the root synsets,
+  and the id of every gold box in each export box on the image.
 - An event file holds the log entries after the last file, in event schema 2: each box
   as LightlyStudio holds it now, or a tombstone, and each reviewed image. A box edited
   twice is one row. The listing names the schema version of each file.

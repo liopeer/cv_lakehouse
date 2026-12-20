@@ -5,10 +5,12 @@
 """Serve the event files of the curator edits and reviews to the lakehouse.
 
 The asset `studio/<group>_events` reads the listing of the dataset `gold.<group>`, and
-then each file that it does not hold. A listing first publishes the edits that the log
-holds after the last file, so a run of that asset takes what the curators changed up to
-that moment. Only a gold dataset has events: a read-only dataset erases its edits, and
-the datasets from before the groups name no image key.
+then each file that it does not hold. The asset `studio/export_events` does the same for
+each export dataset `<spec>_EXPORT` in `/v1/datasets`. A listing first publishes the
+edits that the log holds after the last file, so a run of an asset takes what the
+curators changed up to that moment. Only a gold dataset and an export dataset have
+events: a read-only dataset erases its edits, and the datasets from before the groups
+name no image key.
 
 Nothing here authenticates. Keep it on a private network.
 """
@@ -26,7 +28,14 @@ from cv_lakehouse_studio.edit_events import (
     read_chain_id,
     read_event_file_content,
 )
-from cv_lakehouse_studio.studio_datasets import GOLD_DATASET_PREFIX, is_read_only
+from cv_lakehouse_studio.studio_datasets import (
+    GOLD_DATASET_PREFIX,
+    is_export,
+    is_read_only,
+    name_export_dataset,
+    name_group_dataset,
+)
+from cv_lakehouse_studio.sync_state import SYNC_SCHEMA
 
 PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
 
@@ -47,11 +56,36 @@ def create_export_app(*, database_url: str) -> FastAPI:
         return {"status": "ok"}
 
     def reject_dataset_without_events(dataset: str) -> None:
-        if is_read_only(dataset) or not dataset.startswith(f"{GOLD_DATASET_PREFIX}."):
+        is_gold = dataset.startswith(f"{GOLD_DATASET_PREFIX}.")
+        if is_read_only(dataset) or not (is_gold or is_export(dataset)):
             raise HTTPException(
                 status_code=404,
-                detail=f"{dataset} is no gold dataset, so it has no events.",
+                detail=f"{dataset} is no gold or export dataset, so it has no events.",
             )
+
+    @app.get("/v1/datasets")
+    def list_datasets() -> dict[str, list[str]]:
+        """List each dataset with events that the sync planned, without its shards."""
+        with connect() as connection:
+            try:
+                groups = connection.execute(
+                    "select distinct gold_group "
+                    f"from {SYNC_SCHEMA}.studio_group_dataset"
+                ).fetchall()
+                specs = connection.execute(
+                    f"select distinct spec from {SYNC_SCHEMA}.studio_export_dataset"
+                ).fetchall()
+            except (
+                psycopg.errors.UndefinedTable,
+                psycopg.errors.InvalidSchemaName,
+            ) as error:
+                raise HTTPException(
+                    status_code=503, detail="The sync has not run yet."
+                ) from error
+        return {
+            "gold": sorted(name_group_dataset(group) for (group,) in groups),
+            "exports": sorted(name_export_dataset(spec) for (spec,) in specs),
+        }
 
     @app.get("/v1/datasets/{dataset}/events")
     def list_dataset_events(dataset: str) -> dict:

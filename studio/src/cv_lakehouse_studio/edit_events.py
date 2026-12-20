@@ -226,7 +226,8 @@ _SYNSET_PATTERN = r"^\S+\.[nvasr]\.[0-9]{2}$"
 
 # Every logged box, with the image of the box as the log or LightlyStudio names it. A
 # box of the sync carries the member box ids of its gold box in `supersedes`. A drawn
-# box supersedes nothing.
+# box supersedes nothing. A label of `dataset_label`, such as a target of an export,
+# takes the synset there. Any other label that is a synset is its own class.
 _BOX_EVENT_QUERY = f"""
 with logged as (
     select sample_id, max(sequence) as log_sequence,
@@ -260,21 +261,27 @@ edited as (
 )
 select %(box_kind)s, edited.dataset, edited.image_key, edited.sample_id::text,
        edited.log_sequence, box.sample_id is null, box.label,
-       case when lower(box.label) ~ '{_SYNSET_PATTERN}' then lower(box.label) end,
+       coalesce(
+           label.class_name,
+           case when lower(box.label) ~ '{_SYNSET_PATTERN}' then lower(box.label) end
+       ),
        box.x::float8, box.y::float8, box.width::float8, box.height::float8,
        coalesce(member.members, '{{}}'::text[]), null::text[], null::text[],
        null::text[]
 from edited
 left join box on box.sample_id = edited.sample_id
 left join {SYNC_SCHEMA}.box_member member on member.sample_id = edited.sample_id
+left join {SYNC_SCHEMA}.dataset_label label
+    on label.dataset = edited.dataset and label.label_name = box.label
 where edited.dataset = %(dataset)s
 """
 
 # Every image whose review tag a curator linked or unlinked, as it is now. A linked
 # image is a review: the classes that its dataset shows, the gold box ids of the boxes
 # of the sync on it, and the LightlyStudio ids of the boxes that a curator drew there.
-# An unlinked image takes the review back. A box of the sync that a curator edited
-# gives its LightlyStudio id, as `silver/curated` keys the curated box by that id.
+# An export box gives the id of every gold box in it. An unlinked image takes the review
+# back. A box of the sync that a curator edited gives its LightlyStudio id, as
+# `silver/curated` keys the curated box by that id.
 _REVIEW_EVENT_QUERY = f"""
 with logged as (
     select sample_id as image_id, max(sequence) as log_sequence
@@ -295,15 +302,23 @@ reviewed as (
     where image.dataset = %(dataset)s
 ),
 image_box as (
-    select base.parent_sample_id as image_id, base.sample_id,
-           case when exists (
-               select from {SYNC_SCHEMA}.edit_log edit
-               where edit.sample_id = base.sample_id and edit.kind = %(box_kind)s
-           ) then base.sample_id::text else loaded.box_id end as box_id,
-           loaded.sample_id is null as is_drawn
+    select base.parent_sample_id as image_id, base.sample_id, ids.box_id,
+           loaded.sample_id is null and exported.sample_id is null as is_drawn
     from annotation_base base
     join object_detection_annotation detection using (sample_id)
     left join {SYNC_SCHEMA}.loaded_group_box loaded using (sample_id)
+    left join {SYNC_SCHEMA}.loaded_export_box exported using (sample_id)
+    cross join lateral unnest(
+        case
+            when exists (
+                select from {SYNC_SCHEMA}.edit_log edit
+                where edit.sample_id = base.sample_id and edit.kind = %(box_kind)s
+            ) then array[base.sample_id::text]
+            when loaded.sample_id is not null then array[loaded.box_id]
+            when exported.sample_id is not null then exported.gold_box_ids
+            else array[base.sample_id::text]
+        end
+    ) as ids (box_id)
     where base.parent_sample_id in (select image_id from reviewed)
 )
 select %(review_kind)s, reviewed.dataset, reviewed.image_key,
@@ -312,7 +327,7 @@ select %(review_kind)s, reviewed.dataset, reviewed.image_key,
        null::text[],
        case when reviewed.is_linked then coalesce(classes.class_names, '{{}}') end,
        case when reviewed.is_linked then coalesce(
-           (select array_agg(box_id order by box_id) from image_box
+           (select array_agg(distinct box_id order by box_id) from image_box
             where image_box.image_id = reviewed.image_id and not is_drawn),
            '{{}}'
        ) end,
