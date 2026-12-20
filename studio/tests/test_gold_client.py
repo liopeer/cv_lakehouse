@@ -210,6 +210,54 @@ def test_an_export_slice_reaches_the_export_endpoints_without_a_release() -> Non
     assert "release" not in requests[1].url.params
 
 
+def test_read_work_queue_pages_one_shard_without_a_release() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "after" not in request.url.params:
+            return httpx.Response(
+                status_code=200,
+                content=_serialize(["a", "b"]),
+                headers={NEXT_AFTER_HEADER: "2"},
+            )
+        return httpx.Response(status_code=200, content=_serialize(["c"]))
+
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(respond),
+    )
+    queue = client.read_work_queue(GoldSlice(group="faces", shard=1, num_shards=4))
+
+    assert queue is not None
+    assert queue.column("box_id").to_pylist() == ["a", "b", "c"]
+    assert [request.url.path for request in requests] == ["/v1/work_queue"] * 2
+    assert dict(requests[0].url.params) == {
+        "group": "faces",
+        "shard": "1",
+        "num_shards": "4",
+        "limit": "10",
+    }
+    assert requests[1].url.params["after"] == "2"
+
+
+def test_a_gold_build_before_the_work_queue_gives_none() -> None:
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(status_code=409, json={"detail": "old"})
+        ),
+    )
+
+    assert client.read_work_queue(GoldSlice(group="faces")) is None
+
+
 def test_meta_parses_the_studio_exports() -> None:
     meta = GoldMeta.model_validate(
         {

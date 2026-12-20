@@ -15,7 +15,8 @@ of the slice, so it holds every box of its images. A gold group of millions of b
 then takes no single transaction, and no more memory than one batch (ADR 0038).
 
 A gold dataset shows every class of its group under its synset, and has no review tag.
-Only an export dataset takes a review (ADR 0038).
+Only an export dataset takes a review (ADR 0038). An image of a gold dataset carries the
+tag `finding/<check>` of each check in the work queue of gold (ADR 0039).
 
 An edit of a curator in a gold dataset wins until gold holds it. The triggers of
 `sync_state` log every edit, and the sync leaves a box that has an edit after the last
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pyarrow as pa
 from sqlalchemy import CursorResult, text
@@ -48,6 +49,7 @@ from cv_lakehouse_studio.gold_client import (
     EventMarker,
     GoldClient,
     GoldGroup,
+    GoldSlice,
     ServedExport,
     ViewSlice,
 )
@@ -55,6 +57,7 @@ from cv_lakehouse_studio.scaffolding import (
     DatasetScaffold,
     get_or_create_dataset_scaffold,
     get_or_create_default_embedding_model,
+    get_or_create_sample_tags,
 )
 from cv_lakehouse_studio.staging import (
     create_embedding_staging_table,
@@ -65,6 +68,7 @@ from cv_lakehouse_studio.staging import (
     name_read_only_namespace,
     stage_boxes,
     stage_embeddings,
+    stage_image_findings,
     stage_images,
     stage_names,
 )
@@ -90,6 +94,8 @@ ROLE_TAGS = ("role/train", "role/val", "role/test")
 # A curator links this tag to an image of an export dataset to review it. The sync never
 # links it.
 REVIEW_TAG = "lakehouse/reviewed"
+# The lake links `finding/<check>` to an image of a gold dataset, and owns these links.
+FINDING_TAG_PREFIX = "finding/"
 # A batch of this many images holds about 400000 boxes of Open Images.
 DEFAULT_IMAGES_PER_BATCH = 50_000
 # The log sequence of a read-only dataset: every edit is older, so the sync overwrites
@@ -380,6 +386,13 @@ def _sync_batch(
 ) -> Counter[str]:
     """Write one batch in one transaction, then its vectors in another."""
     session = scaffold.session
+    # The resolvers commit, so the finding tags exist before the transaction.
+    work_queue = client.read_work_queue(batch) if isinstance(batch, GoldSlice) else None
+    finding_tag_ids = (
+        {}
+        if work_queue is None
+        else _get_or_create_finding_tags(scaffold=scaffold, work_queue=work_queue)
+    )
     _begin_sync_transaction(
         session=session,
         statement_timeout_seconds=statement_timeout_seconds,
@@ -399,15 +412,29 @@ def _sync_batch(
     if view.class_names:
         for page in client.iter_pages(table="boxes", view_slice=batch):
             stage_boxes(session=session, namespace=view.namespace, page=page)
+    if work_queue is not None:
+        stage_image_findings(
+            session=session,
+            namespace=view.namespace,
+            work_queue=work_queue,
+            tag_ids=finding_tag_ids,
+        )
     # Autovacuum never analyzes a temp table. Without statistics, the planner guesses
     # the size of each staging table.
-    session.execute(text("analyze stage_label, stage_tag, stage_image, stage_box"))
+    session.execute(
+        text(
+            "analyze stage_label, stage_tag, stage_image, stage_box, "
+            "stage_image_finding"
+        )
+    )
 
     batch_parameters = {
         **parameters,
         "shard": batch.shard,
         "num_shards": batch.num_shards,
         "pending_source": f"pending/{uuid4()}",
+        # A gold build before the work queue tells no finding, so the links stay.
+        "tags_findings": work_queue is not None,
     }
     counts = Counter[str](
         {
@@ -447,6 +474,24 @@ def _sync_batch(
             session.execute(text(statement), batch_parameters)
         session.commit()
     return counts
+
+
+def _get_or_create_finding_tags(
+    *, scaffold: DatasetScaffold, work_queue: pa.Table
+) -> dict[str, UUID]:
+    """Return the tag id of each check in the work queue, by the check."""
+    checks = sorted(
+        {
+            check
+            for checks in work_queue.column("checks").to_pylist()
+            for check in checks
+        }
+    )
+    tag_ids = get_or_create_sample_tags(
+        scaffold=scaffold,
+        tag_names=[f"{FINDING_TAG_PREFIX}{check}" for check in checks],
+    )
+    return {check: tag_ids[f"{FINDING_TAG_PREFIX}{check}"] for check in checks}
 
 
 def _begin_sync_transaction(
@@ -667,6 +712,35 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         select image.image_id, tag.tag_id
         from stage_image image
         join stage_tag tag on tag.name = 'role/' || image.role
+        on conflict do nothing
+        """,
+    ),
+    (
+        # A finding that the work queue no longer holds. Only a tag with the prefix
+        # leaves, so the review tag and the tags of a curator stay.
+        "removed_finding_tags",
+        f"""
+        delete from sampletaglinktable link
+        using stage_image image, tag
+        where :tags_findings
+          and link.sample_id = image.image_id
+          and tag.tag_id = link.tag_id
+          and tag.name like '{FINDING_TAG_PREFIX}%'
+          and not exists (
+                select from stage_image_finding finding
+                where finding.image_id = link.sample_id
+                  and finding.tag_id = link.tag_id
+            )
+        """,
+    ),
+    (
+        # A gold build between the images and the queue can name another image.
+        "finding_tags",
+        """
+        insert into sampletaglinktable (sample_id, tag_id)
+        select finding.image_id, finding.tag_id
+        from stage_image_finding finding
+        join stage_image image using (image_id)
         on conflict do nothing
         """,
     ),

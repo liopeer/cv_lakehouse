@@ -65,17 +65,38 @@ def get_or_create_dataset_scaffold(
             )
             for name in class_names
         },
-        tag_ids={
-            name: tag_resolver.get_or_create_sample_tag_by_name(
-                session=session,
-                collection_id=image_dataset.collection_id,
-                tag_name=name,
-            ).tag_id
-            for name in tag_names
-        },
+        tag_ids=_get_or_create_tag_ids(
+            session=session,
+            collection_id=image_dataset.collection_id,
+            tag_names=tag_names,
+        ),
     )
     session.commit()
     return scaffold
+
+
+def get_or_create_sample_tags(
+    *, scaffold: DatasetScaffold, tag_names: Sequence[str]
+) -> dict[str, UUID]:
+    """Return the id of each tag of the root collection, and commit the new ones."""
+    tag_ids = _get_or_create_tag_ids(
+        session=scaffold.session,
+        collection_id=scaffold.collection_id,
+        tag_names=tag_names,
+    )
+    scaffold.session.commit()
+    return tag_ids
+
+
+def _get_or_create_tag_ids(
+    *, session: Session, collection_id: UUID, tag_names: Sequence[str]
+) -> dict[str, UUID]:
+    return {
+        name: tag_resolver.get_or_create_sample_tag_by_name(
+            session=session, collection_id=collection_id, tag_name=name
+        ).tag_id
+        for name in tag_names
+    }
 
 
 def _get_or_create_label(session: Session, dataset_id: UUID, name: str) -> UUID:

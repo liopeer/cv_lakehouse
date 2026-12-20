@@ -580,7 +580,7 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 | `/v1/boxes` | one per box |
 | `/v1/embeddings` | `image_key` and the MobileCLIP vector of the image |
 | `/v1/crop_embeddings` | `box_id` and the MobileCLIP vector of the box crop |
-| `/v1/work_queue` | one per image with a finding, by `priority`. Needs one `group`. Takes `check`, `limit`, `after` |
+| `/v1/work_queue` | one per image with a finding, by `priority`. Needs one `group`. Takes `check`, `shard`, `num_shards`, `limit`, `after` |
 
 | Parameter | Selects |
 | --- | --- |
@@ -615,7 +615,8 @@ carries `next_after`, and the next request sends it as `after`. A page of vector
 hold fewer rows than `limit` and still carry it, as a key can lack a vector. Read until
 a page has no `next_after`.
 
-`/v1/work_queue` serves the draft of one group, and takes no other image parameter.
+`/v1/work_queue` serves the draft of one group. Of the image parameters, it takes only
+`shard` and `num_shards`.
 `check` selects the images with a finding of one of these checks. Its `next_after` is
 the `priority` of the last row.
 

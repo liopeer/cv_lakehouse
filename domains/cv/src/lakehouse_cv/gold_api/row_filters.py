@@ -67,10 +67,8 @@ class BoxFilter(ImageFilter):
     collapse_to: list[str] = Field(default_factory=list)
 
 
-class WorkQueueFilter(BaseModel):
+class WorkQueueFilter(ShardSelection):
     """Select one page of the work queue of one gold group."""
-
-    model_config = ConfigDict(extra="forbid")
 
     group: str
     # Images with a finding of one of these checks.

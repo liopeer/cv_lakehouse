@@ -161,6 +161,8 @@ class GoldClient(Protocol):
         self, *, table: str, view_slice: ViewSlice
     ) -> Iterator[pa.Table]: ...
 
+    def read_work_queue(self, gold_slice: GoldSlice) -> pa.Table | None: ...
+
 
 class HttpGoldClient(GoldClient):
     def __init__(
@@ -218,6 +220,30 @@ class HttpGoldClient(GoldClient):
             after = response.headers.get(NEXT_AFTER_HEADER)
             if after is None:
                 return
+            params["after"] = after
+
+    def read_work_queue(self, gold_slice: GoldSlice) -> pa.Table | None:
+        """Read every row of the work queue of the slice, or None for a gold build
+        before the queue.
+        """
+        params: dict[str, str | int] = {
+            **gold_slice.model_dump(exclude_none=True),
+            "limit": self._rows_per_page,
+        }
+        pages: list[pa.Table] = []
+        while True:
+            response = self._client.get(
+                url="/v1/work_queue",
+                params=params,
+                headers={"Accept": ARROW_STREAM_MEDIA_TYPE},
+            )
+            if response.status_code == httpx.codes.CONFLICT:
+                return None
+            response.raise_for_status()
+            pages.append(pa.ipc.open_stream(response.content).read_all())
+            after = response.headers.get(NEXT_AFTER_HEADER)
+            if after is None:
+                return pa.concat_tables(pages)
             params["after"] = after
 
     def _get_json(self, path: str):
