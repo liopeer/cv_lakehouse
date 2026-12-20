@@ -18,6 +18,7 @@ from lakehouse_cv.defs.studio_events import (
     read_export_events_manifest,
     studio_export_events,
 )
+from lakehouse_cv.sources.studio_events import EventChainError
 from tests.export_fakes import EXPORT_URL, FakeExportServer
 from tests.lake_runs import run_assets
 
@@ -150,6 +151,24 @@ def test_a_dataset_that_the_export_no_longer_lists_keeps_its_files(
     export_server.listings.clear()
 
     assert _materialize(export_lake) == first
+
+
+def test_a_changed_file_of_a_dataset_that_the_export_no_longer_lists_fails(
+    export_lake: CvLakeResource, export_server: FakeExportServer
+) -> None:
+    export_server.publish(dataset=EXPORT_DATASET, rows=[EDIT], schema_version=2)
+    _materialize(export_lake)
+    (dataset,) = read_export_events_manifest(paths=export_lake.paths).datasets
+    (event_file,) = dataset.event_files
+    path = (
+        locate_dataset_events_dir(paths=export_lake.paths, dataset=EXPORT_DATASET)
+        / event_file.file.path
+    )
+    path.write_bytes(b"changed")
+    export_server.listings.clear()
+
+    with pytest.raises(EventChainError, match="changed after the asset pinned it"):
+        _materialize(export_lake)
 
 
 def test_an_export_that_lists_no_datasets_fetches_nothing(

@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 
 import pyarrow as pa
@@ -272,7 +273,7 @@ def fold_studio_events(
     event_files: Sequence[EventFileRows], *, class_names: Set[str]
 ) -> CuratedSet:
     """Fold the chains in the order of their first file, and the rows of each chain
-    by the log.
+    by the log. `read_pinned_events` gives the older chain first.
 
     One database logs the edits of every dataset in one log, so an edit of an export
     and an edit of a gold dataset fold in the order that the curators made them.
@@ -403,19 +404,37 @@ def read_pinned_events(
     manifests: Sequence[StudioEventsManifest],
     image_keys: Mapping[V1ImageName, str],
 ) -> PinnedEvents:
-    """Read the files of each group, in the order given and then of the manifest."""
-    event_files: list[EventFileRows] = []
-    num_unresolved = 0
+    """Read the files of each chain, the older chain first, and then in the order of
+    each manifest.
+
+    A new database starts a new chain, and its edits come after the edits of the old
+    database. A chain begins with its oldest file in any dataset.
+    """
+    chain_starts: dict[str, datetime] = {}
     for manifest in manifests:
         for event_file in manifest.event_files:
-            table = read_event_table(
-                events_dirs[manifest.group] / event_file.file.path,
-                resolve_image_key=image_keys.get,
-            )
-            num_unresolved += table.num_unresolved
-            event_files.append(
-                EventFileRows(chain_id=event_file.chain_id, rows=table.rows)
-            )
+            start = chain_starts.get(event_file.chain_id, event_file.created_at)
+            chain_starts[event_file.chain_id] = min(start, event_file.created_at)
+    pinned_files = sorted(
+        (
+            (manifest.group, event_file)
+            for manifest in manifests
+            for event_file in manifest.event_files
+        ),
+        key=lambda pinned: (
+            chain_starts[pinned[1].chain_id],
+            pinned[1].chain_id,
+        ),
+    )
+    event_files: list[EventFileRows] = []
+    num_unresolved = 0
+    for group, event_file in pinned_files:
+        table = read_event_table(
+            events_dirs[group] / event_file.file.path,
+            resolve_image_key=image_keys.get,
+        )
+        num_unresolved += table.num_unresolved
+        event_files.append(EventFileRows(chain_id=event_file.chain_id, rows=table.rows))
     return PinnedEvents(event_files=tuple(event_files), num_unresolved=num_unresolved)
 
 

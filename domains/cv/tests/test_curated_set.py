@@ -404,16 +404,22 @@ def test_a_version_1_file_folds_as_a_box_that_replaces_its_own_id(
     )
 
 
-def _event_file(path: str, event_file_id: str = "000001-x") -> StudioEventFile:
+def _event_file(
+    path: str,
+    event_file_id: str = "000001-x",
+    *,
+    chain_id: str = CHAIN,
+    created_at: str = "2026-01-01T00:00:00Z",
+) -> StudioEventFile:
     return StudioEventFile.model_validate(
         {
-            "chain_id": CHAIN,
+            "chain_id": chain_id,
             "event_file_id": event_file_id,
             "sequence": 1,
             "parent_event_file_id": None,
             "after_log_sequence": 0,
             "last_log_sequence": 1,
-            "created_at": "2026-01-01T00:00:00Z",
+            "created_at": created_at,
             "row_count": 1,
             "file": {
                 "path": path,
@@ -423,6 +429,55 @@ def _event_file(path: str, event_file_id: str = "000001-x") -> StudioEventFile:
             },
         }
     )
+
+
+def test_the_older_chain_folds_first_whatever_the_order_of_the_datasets(
+    tmp_path: Path,
+) -> None:
+    # The new database edits a curated box of the old one. The dataset read first
+    # holds only a file of the new chain.
+    rows = {
+        "other.parquet": _box("ls-3", supersedes=["g3"], image_key=OTHER_IMAGE),
+        "old.parquet": _box("ls-1", supersedes=["g1"]),
+        "new.parquet": _box(
+            "ls-2",
+            supersedes=[_curated_id("ls-1", chain_id=CHAIN)],
+            class_name="man.n.01",
+        ),
+    }
+    for name, row in rows.items():
+        pq.write_table(
+            table=pa.Table.from_pylist(mapping=[row], schema=EVENT_SCHEMA_V2),
+            where=tmp_path / name,
+        )
+    later = "2026-02-01T00:00:00Z"
+
+    pinned = read_pinned_events(
+        events_dirs={"coco": UPath(tmp_path), "open_images": UPath(tmp_path)},
+        manifests=[
+            StudioEventsManifest(
+                group="coco",
+                event_files=[
+                    _event_file("other.parquet", chain_id=OTHER_CHAIN, created_at=later)
+                ],
+            ),
+            StudioEventsManifest(
+                group="open_images",
+                event_files=[
+                    _event_file("old.parquet"),
+                    _event_file("new.parquet", chain_id=OTHER_CHAIN, created_at=later),
+                ],
+            ),
+        ],
+        image_keys={},
+    )
+    curated = fold_studio_events(pinned.event_files, class_names=CLASS_NAMES)
+
+    assert [box.box_id for box in curated.boxes] == [
+        _curated_id("ls-2", chain_id=OTHER_CHAIN),
+        _curated_id("ls-3", chain_id=OTHER_CHAIN),
+    ]
+    assert {row.superseded_box_id for row in curated.supersessions} == {"g1", "g3"}
 
 
 def test_the_recorded_files_are_the_prefix_of_the_recorded_data_version() -> None:
