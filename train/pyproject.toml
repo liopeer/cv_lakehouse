@@ -1,0 +1,33 @@
+# The training scripts. They stay outside the workspace, so the ROCm build of torch stays
+# out of its lock.
+
+[project]
+name = "cv-lakehouse-train"
+version = "0.0.0"
+description = "Train detectors on the export releases of cv_lakehouse."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "lightly-train==0.18.2",
+    "pyyaml>=6.0",
+    "torch",
+    "torchvision",
+    # torch needs it, and only the ROCm index has it. A source applies only to a direct
+    # dependency.
+    "triton-rocm",
+]
+
+[tool.uv]
+package = false
+# The ROCm wheels exist only for Linux on x86_64.
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# The wheels bundle the ROCm runtime. 7.2 matches the ROCm 7.2.4 of the training host.
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-rocm" }]
+torchvision = [{ index = "pytorch-rocm" }]
+triton-rocm = [{ index = "pytorch-rocm" }]
