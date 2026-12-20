@@ -38,9 +38,11 @@ The host has a Radeon RX 7900 XTX (gfx1100) and ROCm 7.2. The data goes to the 8
 4. Start the run in a tmux session:
 
    ```bash
-   make -C train train DATA_CONFIG=$RELEASE_DIR/data.yaml \
+   make -C train train DATA_CONFIG=$RELEASE_DIR/data.yaml BATCH_SIZE=16 \
        OUT=/mnt/8_tb/runs/person_head_face_r0001_ltdetrv2-s
    ```
+
+   At the default batch size 32, the RX 7900 XTX runs out of memory on crowded batches.
 
 5. Watch the run with `make -C train tensorboard OUT=<run directory>`.
 

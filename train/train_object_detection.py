@@ -13,8 +13,8 @@ import lightly_train
 import yaml
 
 # D-FINE adds two denoising queries per box, and self-attention grows with the square of
-# the queries. A WIDER FACE crowd image with 1834 boxes needs 16 GB at batch size 32.
-DEFAULT_MAX_BOXES_PER_IMAGE = 300
+# the queries. Above 100 boxes, the gradients of a crowd image turn NaN on dlmachine.
+DEFAULT_MAX_BOXES_PER_IMAGE = 100
 
 
 def write_annotations_without_crowds(
@@ -52,6 +52,11 @@ def main() -> None:
         default=DEFAULT_MAX_BOXES_PER_IMAGE,
         help="Leave out each train image with more boxes.",
     )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        help="The default of lightly-train if not set.",
+    )
     arguments = parser.parse_args()
     data = yaml.safe_load(arguments.data_config.read_text())["data"]
     # The release stays as fetched. The filtered copy sits beside the run directory,
@@ -69,8 +74,11 @@ def main() -> None:
         f"{arguments.max_boxes_per_image} boxes."
     )
     data["train"]["annotations"] = str(train_annotations)
+    overrides = {}
+    if arguments.batch_size is not None:
+        overrides["batch_size"] = arguments.batch_size
     lightly_train.train_object_detection(
-        out=arguments.out, model=arguments.model, data=data
+        out=arguments.out, model=arguments.model, data=data, **overrides
     )
 
 
