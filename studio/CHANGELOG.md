@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.8.0...studio-v0.9.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* mirror each layer in lightlystudio and review only exports ([#149](https://github.com/liopeer/cv_lakehouse/issues/149))
+
+### Features
+
+* mirror each layer in lightlystudio and review only exports ([#149](https://github.com/liopeer/cv_lakehouse/issues/149)) ([6e50288](https://github.com/liopeer/cv_lakehouse/commit/6e50288fc378bac077a89ade958015e2094dc18b))
+* **studio:** publish the events of export datasets with root synsets ([#146](https://github.com/liopeer/cv_lakehouse/issues/146)) ([f083f96](https://github.com/liopeer/cv_lakehouse/commit/f083f96878c4265d59a9edd8f9566b29c1538b09))
+* **studio:** sync studio exports into editable datasets ([#145](https://github.com/liopeer/cv_lakehouse/issues/145)) ([ac45952](https://github.com/liopeer/cv_lakehouse/commit/ac459529c3e829ea469bb843aaa63a982b3093ec))
+* **studio:** tag images with their gold findings ([#150](https://github.com/liopeer/cv_lakehouse/issues/150)) ([0db7b3f](https://github.com/liopeer/cv_lakehouse/commit/0db7b3fd7e76da320766f74dcba063bc2c6a6830))
+
+
+### Documentation
+
+* describe curated edits and reviews ([#138](https://github.com/liopeer/cv_lakehouse/issues/138)) ([861d405](https://github.com/liopeer/cv_lakehouse/commit/861d4054e637340321b28a223dda4804963b0bde))
+
 ## [0.8.0](https://github.com/liopeer/cv_lakehouse/compare/studio-v0.7.0...studio-v0.8.0) (2026-12-19)
 
 
