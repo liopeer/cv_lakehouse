@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
+import logging
+
 import httpx
 import pyarrow as pa
+import pytest
 
 from cv_lakehouse_studio.gold_client import (
     ARROW_STREAM_MEDIA_TYPE,
@@ -208,6 +211,86 @@ def test_an_export_slice_reaches_the_export_endpoints_without_a_release() -> Non
     ]
     assert dict(requests[0].url.params) == {"shard": "1", "num_shards": "2"}
     assert "release" not in requests[1].url.params
+
+
+def test_read_work_queue_pages_one_shard_without_a_release() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "after" not in request.url.params:
+            return httpx.Response(
+                status_code=200,
+                content=_serialize(["a", "b"]),
+                headers={NEXT_AFTER_HEADER: "2"},
+            )
+        return httpx.Response(status_code=200, content=_serialize(["c"]))
+
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(respond),
+    )
+    queue = client.read_work_queue(GoldSlice(group="faces", shard=1, num_shards=4))
+
+    assert queue is not None
+    assert queue.column("box_id").to_pylist() == ["a", "b", "c"]
+    assert [request.url.path for request in requests] == ["/v1/work_queue"] * 2
+    assert dict(requests[0].url.params) == {
+        "group": "faces",
+        "shard": "1",
+        "num_shards": "4",
+        "limit": "10",
+    }
+    assert requests[1].url.params["after"] == "2"
+
+
+def test_a_gold_build_before_the_work_queue_gives_none() -> None:
+    client = HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(status_code=409, json={"detail": "old"})
+        ),
+    )
+
+    assert client.read_work_queue(GoldSlice(group="faces")) is None
+
+
+def _make_client_answering(status_code: int) -> HttpGoldClient:
+    return HttpGoldClient(
+        base_url="http://gold",
+        timeout_seconds=1.0,
+        rows_per_page=10,
+        embedding_rows_per_page=2,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(status_code=status_code, json={})
+        ),
+    )
+
+
+@pytest.mark.parametrize("status_code", [404, 422])
+def test_a_gold_api_before_the_sharded_work_queue_gives_none_with_a_warning(
+    status_code: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = _make_client_answering(status_code)
+
+    with caplog.at_level(logging.WARNING):
+        queue = client.read_work_queue(GoldSlice(group="faces", shard=0, num_shards=2))
+
+    assert queue is None
+    assert f"/v1/work_queue answered {status_code}" in caplog.text
+
+
+def test_a_failing_work_queue_raises() -> None:
+    client = _make_client_answering(500)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        client.read_work_queue(GoldSlice(group="faces"))
 
 
 def test_meta_parses_the_studio_exports() -> None:

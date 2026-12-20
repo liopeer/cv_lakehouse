@@ -10,6 +10,7 @@ consumer does, so the two images release independently.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Protocol
 
@@ -20,6 +21,12 @@ from pydantic import BaseModel, ConfigDict
 ARROW_STREAM_MEDIA_TYPE = "application/vnd.apache.arrow.stream"
 NEXT_AFTER_HEADER = "X-Next-After"
 EMBEDDING_TABLES = frozenset({"embeddings", "crop_embeddings"})
+# A gold API before the shards of `/v1/work_queue` rejects `shard`, or has no queue.
+_STATUSES_OF_AN_OLD_WORK_QUEUE = frozenset(
+    {httpx.codes.NOT_FOUND, httpx.codes.UNPROCESSABLE_ENTITY}
+)
+
+logger = logging.getLogger(__name__)
 
 
 class EventMarker(BaseModel):
@@ -161,6 +168,8 @@ class GoldClient(Protocol):
         self, *, table: str, view_slice: ViewSlice
     ) -> Iterator[pa.Table]: ...
 
+    def read_work_queue(self, gold_slice: GoldSlice) -> pa.Table | None: ...
+
 
 class HttpGoldClient(GoldClient):
     def __init__(
@@ -218,6 +227,36 @@ class HttpGoldClient(GoldClient):
             after = response.headers.get(NEXT_AFTER_HEADER)
             if after is None:
                 return
+            params["after"] = after
+
+    def read_work_queue(self, gold_slice: GoldSlice) -> pa.Table | None:
+        """Read every row of the work queue of the slice, or None for a gold build or
+        a gold API before the sharded queue.
+        """
+        params: dict[str, str | int] = {
+            **gold_slice.model_dump(exclude_none=True),
+            "limit": self._rows_per_page,
+        }
+        pages: list[pa.Table] = []
+        while True:
+            response = self._client.get(
+                url="/v1/work_queue",
+                params=params,
+                headers={"Accept": ARROW_STREAM_MEDIA_TYPE},
+            )
+            if response.status_code == httpx.codes.CONFLICT:
+                return None
+            if response.status_code in _STATUSES_OF_AN_OLD_WORK_QUEUE:
+                logger.warning(
+                    f"/v1/work_queue answered {response.status_code} for {gold_slice}. "
+                    "The sync keeps the finding tags. Deploy the newer gold API."
+                )
+                return None
+            response.raise_for_status()
+            pages.append(pa.ipc.open_stream(response.content).read_all())
+            after = response.headers.get(NEXT_AFTER_HEADER)
+            if after is None:
+                return pa.concat_tables(pages)
             params["after"] = after
 
     def _get_json(self, path: str):

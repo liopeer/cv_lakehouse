@@ -71,3 +71,4 @@ An ADR records one decision about the architecture, and the reason for it.
 | [0036](0036-gold-orders-its-findings-in-a-work-queue.md) | Gold orders its findings in a work queue |
 | [0037](0037-silver-takes-image-sizes-from-media.md) | Silver takes the image sizes from media |
 | [0038](0038-lightlystudio-mirrors-each-layer.md) | Each LightlyStudio dataset mirrors its layer, and only an export takes a review |
+| [0039](0039-a-gold-image-carries-a-tag-per-finding.md) | A gold image in LightlyStudio carries a tag per finding |

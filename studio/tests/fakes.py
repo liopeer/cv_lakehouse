@@ -195,6 +195,10 @@ class FakeGoldClient(GoldClient):
     requested_tables: list[str] = field(default_factory=list)
     # The slice of every page that a sync asked for, in order.
     requested_slices: list[ViewSlice] = field(default_factory=list)
+    # The checks of the work queue, by image key. None for a build before the queue.
+    work_queue: dict[str, list[str]] | None = field(default_factory=dict)
+    # The slice of every work queue that a sync asked for, in order.
+    requested_work_queues: list[GoldSlice] = field(default_factory=list)
 
     def read_meta(self) -> GoldMeta:
         return GoldMeta(
@@ -295,6 +299,20 @@ class FakeGoldClient(GoldClient):
             )
             yield _make_embedding_page(key=key, ids=ids)
 
+    def read_work_queue(self, gold_slice: GoldSlice) -> pa.Table | None:
+        self.requested_work_queues.append(gold_slice)
+        if self.work_queue is None:
+            return None
+        image_keys = {image["image_key"] for image in self._select_images(gold_slice)}
+        return pa.Table.from_pylist(
+            [
+                {"image_key": image_key, "checks": checks}
+                for image_key, checks in sorted(self.work_queue.items())
+                if image_key in image_keys
+            ],
+            schema=_WORK_QUEUE_SCHEMA,
+        )
+
     def _select_images(self, view_slice: ViewSlice) -> list[dict]:
         if isinstance(view_slice, GoldSlice):
             images = self._list_gold_images(view_slice)
@@ -374,6 +392,15 @@ _BOX_SCHEMA = pa.schema(
                 )
             ),
         ),
+    ]
+)
+
+
+# The columns of `/v1/work_queue` that the sync reads.
+_WORK_QUEUE_SCHEMA = pa.schema(
+    [
+        pa.field(name="image_key", type=pa.string()),
+        pa.field(name="checks", type=pa.list_(pa.string())),
     ]
 )
 

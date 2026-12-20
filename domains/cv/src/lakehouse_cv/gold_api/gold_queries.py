@@ -459,6 +459,12 @@ def read_work_queue_page(
     if row_filter.check:
         conditions.append("list_has_any(checks, $checks)")
         parameters["checks"] = [check.value for check in row_filter.check]
+    if row_filter.shard is not None and row_filter.num_shards is not None:
+        conditions.append(
+            "('0x' || left(image_key, 8))::ubigint % $num_shards = $shard"
+        )
+        parameters["num_shards"] = row_filter.num_shards
+        parameters["shard"] = row_filter.shard
     if row_filter.after is not None:
         conditions.append("priority > $after")
         parameters["after"] = row_filter.after

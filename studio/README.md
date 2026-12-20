@@ -38,6 +38,10 @@ no code with `cv_lakehouse`.
 - The labels are every class of the group in `/v1/classes?group=<group>`. A box keeps
   its synset as its label. A group without a class gets no box.
 - An image carries the tag `role/<role>`.
+- An image carries the tag `finding/<check>` of each check of the image in
+  `/v1/work_queue`. A tag that the queue no longer names leaves. A gold build without a
+  queue, or a gold API before the shards of the queue, keeps the tags. See
+  [ADR 0039](../docs/adr/0039-a-gold-image-carries-a-tag-per-finding.md).
 - The boxes are in the annotation collection `lakehouse`.
 - The id of a sample is a digest of the group and the key in gold: the `image_key` of
   an image, the `box_id` of a box. `lakehouse_sync.loaded_group_box` maps a box sample
@@ -91,8 +95,8 @@ transaction each. A batch is a shard of the gold API, so it holds every box of i
 images. A failed batch keeps the batches before it, and the next run starts again.
 
 The lake owns the annotations. A box that gold does not hold is deleted. The lake also
-owns the tags `role/`. Any other tag that a curator adds or removes stays in
-LightlyStudio. The lake reads only the tag `lakehouse/reviewed` of an export dataset,
+owns the tags `role/` and `finding/`. Any other tag that a curator adds or removes stays
+in LightlyStudio. The lake reads only the tag `lakehouse/reviewed` of an export dataset,
 through the export.
 
 A curator's edit wins until gold holds it:

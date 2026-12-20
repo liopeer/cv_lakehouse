@@ -362,6 +362,25 @@ def test_the_work_queue_filters_by_check(client: TestClient) -> None:
     assert derive_fixture_key("parts") not in keys
 
 
+def test_the_shards_of_the_work_queue_split_its_images(client: TestClient) -> None:
+    whole = _read_work_queue(client=client)
+    shards = [
+        _read_work_queue(client=client, params={"shard": shard, "num_shards": 3})
+        for shard in range(3)
+    ]
+
+    assert sorted(row["image_key"] for shard in shards for row in shard) == sorted(
+        row["image_key"] for row in whole
+    )
+    assert all(
+        int(row["image_key"][:8], 16) % 3 == shard
+        for shard, rows in enumerate(shards)
+        for row in rows
+    )
+    half = client.get(url="/v1/work_queue", params={"group": "coco", "shard": 0})
+    assert half.status_code == 422
+
+
 def test_the_work_queue_needs_a_known_group(client: TestClient) -> None:
     assert client.get(url="/v1/work_queue").status_code == 422
     unknown = client.get(url="/v1/work_queue", params={"group": "nope"})

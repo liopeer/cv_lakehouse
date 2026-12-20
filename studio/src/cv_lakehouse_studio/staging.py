@@ -11,7 +11,7 @@ vectors go in as binary rows.
 from __future__ import annotations
 
 import io
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from hashlib import md5
 from uuid import UUID
 
@@ -41,6 +41,7 @@ _CREATE_STAGING_TABLES = (
         gold_box_id text, members text[], gold_box_ids text[]
     ) on commit drop
     """,
+    "create temp table stage_image_finding (image_id uuid, tag_id uuid) on commit drop",
 )
 
 
@@ -168,6 +169,35 @@ def stage_boxes(*, session: Session, namespace: str, page: pa.Table) -> None:
             )
             if _has_member_field(page=page, field="gold_box_id")
             else pa.nulls(page.num_rows, type=pa.string()),
+        },
+    )
+
+
+def stage_image_findings(
+    *,
+    session: Session,
+    namespace: str,
+    work_queue: pa.Table,
+    tag_ids: Mapping[str, UUID],
+) -> None:
+    """Stage one row per image of the work queue and check, with the tag id of the
+    check in `tag_ids`.
+    """
+    pairs = [
+        (derive_studio_id(namespace=namespace, key=image_key), str(tag_ids[check]))
+        for image_key, checks in zip(
+            work_queue.column("image_key").to_pylist(),
+            work_queue.column("checks").to_pylist(),
+            strict=True,
+        )
+        for check in checks
+    ]
+    _copy_as_csv(
+        session=session,
+        table="stage_image_finding",
+        columns={
+            "image_id": pa.array([pair[0] for pair in pairs], type=pa.string()),
+            "tag_id": pa.array([pair[1] for pair in pairs], type=pa.string()),
         },
     )
 
