@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.17.0](https://github.com/liopeer/cv_lakehouse/compare/v0.16.0...v0.17.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* mirror each layer in lightlystudio and review only exports ([#149](https://github.com/liopeer/cv_lakehouse/issues/149))
+* **studio:** export event schema 2 with synsets, supersedes and reviews ([#137](https://github.com/liopeer/cv_lakehouse/issues/137))
+
+### Features
+
+* **cv:** add a work queue per gold group ([#139](https://github.com/liopeer/cv_lakehouse/issues/139)) ([31465ba](https://github.com/liopeer/cv_lakehouse/commit/31465baacce4ef2ba92f5e2003ed95d24492dab6))
+* **cv:** fold the edits of export datasets into silver/curated ([#147](https://github.com/liopeer/cv_lakehouse/issues/147)) ([3ced1b8](https://github.com/liopeer/cv_lakehouse/commit/3ced1b8c475689182f40e474194ab67b1d073d6c))
+* **cv:** serve studio exports from the gold api ([#144](https://github.com/liopeer/cv_lakehouse/issues/144)) ([f5dc9c0](https://github.com/liopeer/cv_lakehouse/commit/f5dc9c06302b8aac6c05f0681ac197dcb912d886))
+* mirror each layer in lightlystudio and review only exports ([#149](https://github.com/liopeer/cv_lakehouse/issues/149)) ([6e50288](https://github.com/liopeer/cv_lakehouse/commit/6e50288fc378bac077a89ade958015e2094dc18b))
+* **studio:** export event schema 2 with synsets, supersedes and reviews ([#137](https://github.com/liopeer/cv_lakehouse/issues/137)) ([6e7c197](https://github.com/liopeer/cv_lakehouse/commit/6e7c197c0979593002c44e7202a95165b7acd661))
+* **studio:** tag images with their gold findings ([#150](https://github.com/liopeer/cv_lakehouse/issues/150)) ([0db7b3f](https://github.com/liopeer/cv_lakehouse/commit/0db7b3fd7e76da320766f74dcba063bc2c6a6830))
+
+
+### Documentation
+
+* describe curated edits and reviews ([#138](https://github.com/liopeer/cv_lakehouse/issues/138)) ([861d405](https://github.com/liopeer/cv_lakehouse/commit/861d4054e637340321b28a223dda4804963b0bde))
+
 ## [0.16.0](https://github.com/liopeer/cv_lakehouse/compare/v0.15.0...v0.16.0) (2026-12-19)
 
 
