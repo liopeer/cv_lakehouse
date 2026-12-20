@@ -38,6 +38,7 @@ from lakehouse_cv.sources.studio_events import (
     fetch_new_event_files,
     read_event_listing,
     read_export_dataset_names,
+    reject_changed_pinned_files,
 )
 
 NO_EVENT_DATA_VERSION = "none"
@@ -312,6 +313,11 @@ def studio_export_events(
                 )
             by_name = {dataset.group: dataset for dataset in manifest.datasets}
             # A dataset that the export no longer lists keeps its files.
+            for name in sorted(by_name.keys() - set(names or [])):
+                reject_changed_pinned_files(
+                    events_dir=locate_dataset_events_dir(paths=paths, dataset=name),
+                    stored_files=by_name[name].event_files,
+                )
             for name in names or []:
                 stored = by_name.get(name, StudioEventsManifest(group=name))
                 by_name[name] = stored.model_copy(

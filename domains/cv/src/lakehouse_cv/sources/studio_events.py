@@ -172,6 +172,12 @@ def reject_changed_event_files(
                 f"Event file {stored.sequence} is {stored.event_file_id} in the asset, "
                 f"and the export now lists {published.event_file_id}."
             )
+    reject_changed_pinned_files(events_dir=events_dir, stored_files=stored_files)
+
+
+def reject_changed_pinned_files(
+    *, events_dir: UPath, stored_files: Sequence[StudioEventFile]
+) -> None:
     for stored in stored_files:
         path = events_dir / stored.file.path
         if (
