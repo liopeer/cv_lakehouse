@@ -5,10 +5,35 @@
 """Train an object detector on an export release with the defaults of lightly-train."""
 
 import argparse
+import json
+from collections import Counter
 from pathlib import Path
 
 import lightly_train
 import yaml
+
+# D-FINE adds two denoising queries per box, and self-attention grows with the square of
+# the queries. A WIDER FACE crowd image with 1834 boxes needs 16 GB at batch size 32.
+DEFAULT_MAX_BOXES_PER_IMAGE = 300
+
+
+def write_annotations_without_crowds(
+    *, annotations: Path, target: Path, max_boxes_per_image: int
+) -> int:
+    coco = json.loads(annotations.read_text())
+    boxes_per_image = Counter(box["image_id"] for box in coco["annotations"])
+    crowds = {
+        image_id
+        for image_id, num_boxes in boxes_per_image.items()
+        if num_boxes > max_boxes_per_image
+    }
+    coco["images"] = [image for image in coco["images"] if image["id"] not in crowds]
+    coco["annotations"] = [
+        box for box in coco["annotations"] if box["image_id"] not in crowds
+    ]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(coco))
+    return len(crowds)
 
 
 def main() -> None:
@@ -21,8 +46,29 @@ def main() -> None:
     )
     parser.add_argument("--out", type=Path, required=True, help="The run directory.")
     parser.add_argument("--model", default="ltdetrv2-s-coco")
+    parser.add_argument(
+        "--max-boxes-per-image",
+        type=int,
+        default=DEFAULT_MAX_BOXES_PER_IMAGE,
+        help="Leave out each train image with more boxes.",
+    )
     arguments = parser.parse_args()
     data = yaml.safe_load(arguments.data_config.read_text())["data"]
+    # The release stays as fetched. The filtered copy sits beside the run directory,
+    # because lightly-train owns the run directory.
+    train_annotations = (
+        arguments.out.with_name(f"{arguments.out.name}_data") / "train.json"
+    )
+    num_crowds = write_annotations_without_crowds(
+        annotations=Path(data["train"]["annotations"]),
+        target=train_annotations,
+        max_boxes_per_image=arguments.max_boxes_per_image,
+    )
+    print(
+        f"Left out {num_crowds} train images with more than "
+        f"{arguments.max_boxes_per_image} boxes."
+    )
+    data["train"]["annotations"] = str(train_annotations)
     lightly_train.train_object_detection(
         out=arguments.out, model=arguments.model, data=data
     )
