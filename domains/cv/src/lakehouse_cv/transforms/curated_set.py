@@ -42,6 +42,7 @@ from lakehouse_cv.contract.silver_tables import (
     curated_table_file,
 )
 from lakehouse_cv.contract.studio_events import (
+    GOLD_STUDIO_DATASET_PREFIX,
     EventKind,
     V1ImageName,
     read_event_table,
@@ -57,6 +58,8 @@ class SkipReason(StrEnum):
     UNKNOWN_REVIEW_CLASS = "unknown_review_class"
     # A version 1 row of a file that the lake does not hold.
     UNKNOWN_IMAGE = "unknown_image"
+    # A review in a gold dataset, from before ADR 0038. Only an export takes a review.
+    GOLD_REVIEW = "gold_review"
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,9 @@ class _CuratedFold:
         )
 
     def _apply_review_event(self, *, chain_id: str, row: dict) -> None:
+        if row["dataset"].startswith(GOLD_STUDIO_DATASET_PREFIX):
+            self.skipped[SkipReason.GOLD_REVIEW] += 1
+            return
         key = (chain_id, row["box_id"])
         if row["is_deleted"]:
             self._reviews.pop(key, None)

@@ -10,7 +10,7 @@ consumer does, so the two images release independently.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from typing import Protocol
 
 import httpx
@@ -52,6 +52,9 @@ class ExportClass(BaseModel):
 
     label: str
     class_name: str
+    # Every synset of the target, the root first. A gold API before ADR 0038 serves
+    # none.
+    synsets: list[str] = []
 
 
 class ServedExport(BaseModel):
@@ -148,18 +151,14 @@ class GoldClient(Protocol):
 
     def read_meta(self) -> GoldMeta: ...
 
-    def read_studio_class_names(self) -> list[str]: ...
+    def read_group_class_names(self, group: str) -> list[str]: ...
 
     def read_silver_class_names(self, dataset: str) -> list[str]: ...
 
     def count_images(self, view_slice: ViewSlice) -> int: ...
 
     def iter_pages(
-        self,
-        *,
-        table: str,
-        view_slice: ViewSlice,
-        collapse_to: Sequence[str] = (),
+        self, *, table: str, view_slice: ViewSlice
     ) -> Iterator[pa.Table]: ...
 
 
@@ -182,8 +181,11 @@ class HttpGoldClient(GoldClient):
     def read_meta(self) -> GoldMeta:
         return GoldMeta.model_validate(self._get_json("/v1/meta"))
 
-    def read_studio_class_names(self) -> list[str]:
-        return [entry["class_name"] for entry in self._get_json("/v1/studio_classes")]
+    def read_group_class_names(self, group: str) -> list[str]:
+        """List every class of the boxes of the current gold of the group."""
+        response = self._client.get(url="/v1/classes", params={"group": group})
+        response.raise_for_status()
+        return [entry["class_name"] for entry in response.json()]
 
     def read_silver_class_names(self, dataset: str) -> list[str]:
         return [
@@ -198,16 +200,9 @@ class HttpGoldClient(GoldClient):
         response.raise_for_status()
         return response.json()["count"]
 
-    def iter_pages(
-        self,
-        *,
-        table: str,
-        view_slice: ViewSlice,
-        collapse_to: Sequence[str] = (),
-    ) -> Iterator[pa.Table]:
-        params: dict[str, str | int | list[str]] = {
+    def iter_pages(self, *, table: str, view_slice: ViewSlice) -> Iterator[pa.Table]:
+        params: dict[str, str | int] = {
             **view_slice.to_params(),
-            **({"collapse_to": list(collapse_to)} if collapse_to else {}),
             "limit": self._embedding_rows_per_page
             if table in EMBEDDING_TABLES
             else self._rows_per_page,

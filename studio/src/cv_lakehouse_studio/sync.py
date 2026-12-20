@@ -2,12 +2,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Overwrite one Studio dataset with its slice of a gold group or of a silver set.
+"""Overwrite one Studio dataset with its slice of a gold group, a silver set or an
+export.
 
 Every run writes every image and every box of the view, by ids that digest the keys of
 the lake. A row that exists is updated in place, so a rerun changes nothing. The lake
 owns the annotations, so a box that the view does not hold is deleted. The sync keeps
 no record of what it wrote.
+
+The sync writes a view in batches of images, one transaction each. A batch is a shard
+of the slice, so it holds every box of its images. A gold group of millions of boxes
+then takes no single transaction, and no more memory than one batch (ADR 0038).
+
+A gold dataset shows every class of its group under its synset, and has no review tag.
+Only an export dataset takes a review (ADR 0038).
 
 An edit of a curator in a gold dataset wins until gold holds it. The triggers of
 `sync_state` log every edit, and the sync leaves a box that has an edit after the last
@@ -23,6 +31,8 @@ export holds (ADR 0029).
 from __future__ import annotations
 
 import itertools
+import math
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -76,9 +86,11 @@ from cv_lakehouse_studio.sync_state import (
 # hours.
 DEFAULT_STATEMENT_TIMEOUT_SECONDS = 1800.0
 ROLE_TAGS = ("role/train", "role/val", "role/test")
-# A curator links this tag to an image of a gold dataset to review it. The sync never
+# A curator links this tag to an image of an export dataset to review it. The sync never
 # links it.
 REVIEW_TAG = "lakehouse/reviewed"
+# A batch of this many images holds about 400000 boxes of Open Images.
+DEFAULT_IMAGES_PER_BATCH = 50_000
 # The log sequence of a read-only dataset: every edit is older, so the sync overwrites
 # it.
 READ_ONLY_LOG_SEQUENCE = 2**63 - 1
@@ -108,20 +120,19 @@ class StudioView:
     last_event: EventMarker | None
     # The labels of the boxes.
     class_names: Sequence[str]
-    # Map each box to the nearest of these classes. Empty keeps the class of the box.
-    collapse_to: Sequence[str]
     embedding_model: str | None
     # The synset of each label that is no synset itself, such as a target of an export.
     label_classes: Mapping[str, str] = field(default_factory=dict)
+    # The synsets that a review of an image states. Empty for a view without reviews.
+    review_class_names: Sequence[str] = ()
 
     @property
     def is_read_only(self) -> bool:
         return self.kind == ViewKind.READ_ONLY
 
     @property
-    def review_class_names(self) -> list[str]:
-        """The synsets that a review of an image of the view states."""
-        return [self.label_classes.get(name, name) for name in self.class_names]
+    def takes_reviews(self) -> bool:
+        return self.kind == ViewKind.EXPORT
 
 
 @dataclass(frozen=True)
@@ -133,6 +144,7 @@ class SyncReport:
     num_removed_boxes: int
     num_embeddings: int
     num_removed_images: int = 0
+    num_batches: int = 1
 
 
 def find_gold_log_sequence(session: Session, last_event: EventMarker | None) -> int:
@@ -154,12 +166,9 @@ def sync_group(
     embedding_model: str | None,
     image_base: str,
     statement_timeout_seconds: float,
+    images_per_batch: int = DEFAULT_IMAGES_PER_BATCH,
 ) -> SyncReport:
-    """Overwrite one Studio dataset of a gold group.
-
-    A box takes the nearest of `class_names` up is_a. A box with none of them above it
-    is left out, so the curators see a closed set of labels.
-    """
+    """Overwrite the Studio dataset of a gold group, with every class of the group."""
     view = StudioView(
         loaded_dataset=name_group_dataset(group.group),
         namespace=name_gold_namespace(group.group),
@@ -167,7 +176,6 @@ def sync_group(
         gold_group=group.group,
         last_event=group.last_event,
         class_names=class_names,
-        collapse_to=class_names,
         embedding_model=embedding_model,
     )
     return sync_view(
@@ -176,6 +184,7 @@ def sync_group(
         studio_dataset=studio_dataset,
         image_base=image_base,
         statement_timeout_seconds=statement_timeout_seconds,
+        images_per_batch=images_per_batch,
     )
 
 
@@ -187,6 +196,7 @@ def sync_read_only_set(
     class_names: Sequence[str],
     image_base: str,
     statement_timeout_seconds: float,
+    images_per_batch: int = DEFAULT_IMAGES_PER_BATCH,
 ) -> SyncReport:
     """Overwrite one read-only Studio dataset of a silver set, with its own classes."""
     view = StudioView(
@@ -196,7 +206,6 @@ def sync_read_only_set(
         gold_group=None,
         last_event=None,
         class_names=class_names,
-        collapse_to=(),
         embedding_model=None,
     )
     return sync_view(
@@ -205,6 +214,7 @@ def sync_read_only_set(
         studio_dataset=studio_dataset,
         image_base=image_base,
         statement_timeout_seconds=statement_timeout_seconds,
+        images_per_batch=images_per_batch,
     )
 
 
@@ -215,8 +225,12 @@ def sync_export(
     studio_dataset: StudioDataset,
     image_base: str,
     statement_timeout_seconds: float,
+    images_per_batch: int = DEFAULT_IMAGES_PER_BATCH,
 ) -> SyncReport:
-    """Overwrite one Studio dataset of an export, with its targets as the labels."""
+    """Overwrite one Studio dataset of an export, with its targets as the labels.
+
+    A review states every synset of every target, so it claims each whole target.
+    """
     view = StudioView(
         loaded_dataset=name_export_dataset(export.spec),
         namespace=name_export_namespace(export.spec),
@@ -224,9 +238,15 @@ def sync_export(
         gold_group=None,
         last_event=export.last_event,
         class_names=[item.label for item in export.classes],
-        collapse_to=(),
         embedding_model=None,
         label_classes={item.label: item.class_name for item in export.classes},
+        review_class_names=sorted(
+            {
+                synset
+                for item in export.classes
+                for synset in (item.synsets or [item.class_name])
+            }
+        ),
     )
     return sync_view(
         client=client,
@@ -234,7 +254,29 @@ def sync_export(
         studio_dataset=studio_dataset,
         image_base=image_base,
         statement_timeout_seconds=statement_timeout_seconds,
+        images_per_batch=images_per_batch,
     )
+
+
+def split_into_batches(*, view_slice: ViewSlice, num_batches: int) -> list[ViewSlice]:
+    """Split a slice into shards of the gold API that hold it together.
+
+    Batch j of shard k of N is shard k + N * j of N * M. An image is in shard k of N
+    exactly when its shard of N * M is one of these.
+    """
+    if num_batches == 1:
+        return [view_slice]
+    shard = view_slice.shard or 0
+    num_shards = view_slice.num_shards or 1
+    return [
+        view_slice.model_copy(
+            update={
+                "shard": shard + num_shards * batch,
+                "num_shards": num_shards * num_batches,
+            }
+        )
+        for batch in range(num_batches)
+    ]
 
 
 def sync_view(
@@ -244,16 +286,15 @@ def sync_view(
     studio_dataset: StudioDataset,
     image_base: str,
     statement_timeout_seconds: float,
+    images_per_batch: int = DEFAULT_IMAGES_PER_BATCH,
 ) -> SyncReport:
     name = studio_dataset.name
-    view_slice = studio_dataset.view_slice
-    class_names = view.class_names
     # The resolvers commit, and a commit drops the staging tables, so every resolver
     # call comes before the first staging statement.
     scaffold = get_or_create_dataset_scaffold(
         dataset=name,
-        class_names=class_names,
-        tag_names=ROLE_TAGS if view.is_read_only else (*ROLE_TAGS, REVIEW_TAG),
+        class_names=view.class_names,
+        tag_names=(*ROLE_TAGS, REVIEW_TAG) if view.takes_reviews else ROLE_TAGS,
     )
     session = scaffold.session
     gold_log_sequence = (
@@ -261,7 +302,76 @@ def sync_view(
         if view.is_read_only
         else find_gold_log_sequence(session=session, last_event=view.last_event)
     )
+    parameters: dict[str, object] = {
+        "dataset": view.loaded_dataset,
+        "group": view.gold_group,
+        "is_gold": view.kind == ViewKind.GOLD,
+        "is_export": view.kind == ViewKind.EXPORT,
+        "is_editable": not view.is_read_only,
+        "takes_reviews": view.takes_reviews,
+        "review_class_names": list(view.review_class_names),
+        "review_tag_name": REVIEW_TAG,
+        "labels": list(view.label_classes),
+        "label_classes": list(view.label_classes.values()),
+        "review_tag": scaffold.tag_ids.get(REVIEW_TAG),
+        "image_base": image_base.rstrip("/"),
+        "collection": scaffold.collection_id,
+        "annotations": scaffold.annotation_collection_id,
+        "now": datetime.now(tz=UTC).replace(tzinfo=None),
+        "model_name": view.embedding_model,
+        "dataset_id": scaffold.dataset_id,
+    }
+    _begin_sync_transaction(
+        session=session,
+        statement_timeout_seconds=statement_timeout_seconds,
+        gold_log_sequence=gold_log_sequence,
+    )
+    for statement in _VIEW_STATEMENTS:
+        session.execute(text(statement), parameters)
+    session.commit()
 
+    count = client.count_images(studio_dataset.view_slice)
+    batches = split_into_batches(
+        view_slice=studio_dataset.view_slice,
+        num_batches=max(1, math.ceil(count / images_per_batch)),
+    )
+    totals = Counter[str]()
+    for batch in batches:
+        totals.update(
+            _sync_batch(
+                client=client,
+                view=view,
+                scaffold=scaffold,
+                batch=batch,
+                parameters=parameters,
+                statement_timeout_seconds=statement_timeout_seconds,
+                gold_log_sequence=gold_log_sequence,
+            )
+        )
+    return SyncReport(
+        studio_dataset=name,
+        num_images=totals["images"],
+        num_new_boxes=totals["new_boxes"],
+        num_updated_boxes=totals["changed_box_table"],
+        num_removed_boxes=totals["removed_box_samples"],
+        num_embeddings=totals["embeddings"],
+        num_removed_images=totals["removed_images"],
+        num_batches=len(batches),
+    )
+
+
+def _sync_batch(
+    *,
+    client: GoldClient,
+    view: StudioView,
+    scaffold: DatasetScaffold,
+    batch: ViewSlice,
+    parameters: Mapping[str, object],
+    statement_timeout_seconds: float,
+    gold_log_sequence: int,
+) -> Counter[str]:
+    """Write one batch in one transaction, then its vectors in another."""
+    session = scaffold.session
     _begin_sync_transaction(
         session=session,
         statement_timeout_seconds=statement_timeout_seconds,
@@ -275,68 +385,47 @@ def sync_view(
         table="stage_tag",
         ids={name: scaffold.tag_ids[name] for name in ROLE_TAGS},
     )
-    for page in client.iter_pages(table="images", view_slice=view_slice):
+    for page in client.iter_pages(table="images", view_slice=batch):
         stage_images(session=session, namespace=view.namespace, page=page)
     # Without a class, every box leaves, as no box has a label.
-    if class_names:
-        for page in client.iter_pages(
-            table="boxes", view_slice=view_slice, collapse_to=view.collapse_to
-        ):
+    if view.class_names:
+        for page in client.iter_pages(table="boxes", view_slice=batch):
             stage_boxes(session=session, namespace=view.namespace, page=page)
     # Autovacuum never analyzes a temp table. Without statistics, the planner guesses
     # the size of each staging table.
     session.execute(text("analyze stage_label, stage_tag, stage_image, stage_box"))
 
-    parameters = {
-        "dataset": view.loaded_dataset,
-        "group": view.gold_group,
-        "is_gold": view.kind == ViewKind.GOLD,
-        "is_export": view.kind == ViewKind.EXPORT,
-        "is_editable": not view.is_read_only,
-        "review_class_names": view.review_class_names,
-        "labels": list(view.label_classes),
-        "label_classes": list(view.label_classes.values()),
-        "review_tag": scaffold.tag_ids.get(REVIEW_TAG),
-        "image_base": image_base.rstrip("/"),
-        "collection": scaffold.collection_id,
-        "annotations": scaffold.annotation_collection_id,
-        "now": datetime.now(tz=UTC).replace(tzinfo=None),
-        "model_name": view.embedding_model,
-        "dataset_id": scaffold.dataset_id,
+    batch_parameters = {
+        **parameters,
+        "shard": batch.shard,
+        "num_shards": batch.num_shards,
     }
-    counts = {
-        key: cast(CursorResult, session.execute(text(statement), parameters)).rowcount
-        for key, statement in _MERGE_STATEMENTS
-    }
+    counts = Counter[str](
+        {
+            key: cast(
+                CursorResult, session.execute(text(statement), batch_parameters)
+            ).rowcount
+            for key, statement in _MERGE_STATEMENTS
+        }
+    )
     lacks_vectors = (
         view.embedding_model is not None
-        and session.execute(text(_LACKS_VECTORS_QUERY), parameters).scalar_one()
+        and session.execute(text(_LACKS_VECTORS_QUERY), batch_parameters).scalar_one()
     )
     session.commit()
 
-    num_embeddings = (
-        _load_vectors(
+    if lacks_vectors:
+        counts["embeddings"] = _load_vectors(
             client=client,
             scaffold=scaffold,
             namespace=view.namespace,
             embedding_model=view.embedding_model,
-            view_slice=view_slice,
-            class_names=class_names,
+            view_slice=batch,
+            class_names=view.class_names,
             statement_timeout_seconds=statement_timeout_seconds,
             gold_log_sequence=gold_log_sequence,
         )
-        if lacks_vectors
-        else 0
-    )
-    return SyncReport(
-        studio_dataset=name,
-        num_images=counts["images"],
-        num_new_boxes=counts["new_boxes"],
-        num_updated_boxes=counts["changed_box_table"],
-        num_removed_boxes=counts["removed_box_samples"],
-        num_embeddings=num_embeddings,
-        num_removed_images=counts["removed_images"],
-    )
+    return counts
 
 
 def _begin_sync_transaction(
@@ -422,15 +511,14 @@ def _iter_embedding_pages(
     """Yield the sample ids and the page of every page that holds a vector.
 
     An image and a box are both a LightlyStudio sample, so the two tables go into one
-    staging table. A crop vector comes only for a box that the sync writes.
+    staging table. Without a class, the sync writes no box, and asks for no crop
+    vector.
     """
-    tables: list[tuple[str, str, Sequence[str]]] = [("embeddings", "image_key", ())]
+    tables = [("embeddings", "image_key")]
     if class_names:
-        tables.append(("crop_embeddings", "box_id", class_names))
-    for table, key, collapse_to in tables:
-        for page in client.iter_pages(
-            table=table, view_slice=view_slice, collapse_to=collapse_to
-        ):
+        tables.append(("crop_embeddings", "box_id"))
+    for table, key in tables:
+        for page in client.iter_pages(table=table, view_slice=view_slice):
             if page.num_rows:
                 ids = derive_studio_ids(namespace=namespace, keys=page.column(key))
                 yield ids.to_pylist(), page
@@ -446,6 +534,64 @@ exists (
       and edit.sequence > current_setting('{GOLD_LOG_SEQUENCE_SETTING}')::bigint
 )
 """
+
+# The rows of a whole view, once per run, before its batches.
+_VIEW_STATEMENTS: tuple[str, ...] = (
+    f"""
+    insert into {SYNC_SCHEMA}.view_classes (dataset, class_names)
+    select :dataset, cast(:review_class_names as text[])
+    where :takes_reviews
+    on conflict (dataset) do update
+        set class_names = excluded.class_names
+        where view_classes.class_names is distinct from excluded.class_names
+    """,
+    f"""
+    delete from {SYNC_SCHEMA}.view_classes
+    where dataset = :dataset and not :takes_reviews
+    """,
+    f"""
+    insert into {SYNC_SCHEMA}.dataset_label (dataset, label_name, class_name)
+    select :dataset, label, class_name
+    from unnest(cast(:labels as text[]), cast(:label_classes as text[]))
+        as given (label, class_name)
+    on conflict (dataset, label_name) do update
+        set class_name = excluded.class_name
+        where dataset_label.class_name <> excluded.class_name
+    """,
+    f"""
+    insert into {SYNC_SCHEMA}.review_tag (tag_id, collection_id)
+    select cast(:review_tag as uuid), :collection
+    where cast(:review_tag as uuid) is not null
+    on conflict (tag_id) do nothing
+    """,
+    # A gold dataset of an older sync holds the review tag. The tag goes, with its
+    # links. The sync writes, so the trigger logs no review taken back.
+    f"""
+    delete from {SYNC_SCHEMA}.review_tag
+    where collection_id = :collection and not :takes_reviews
+    """,
+    """
+    delete from sampletaglinktable link
+    using tag
+    where link.tag_id = tag.tag_id
+      and tag.collection_id = :collection
+      and tag.name = :review_tag_name
+      and not :takes_reviews
+    """,
+    """
+    delete from tag
+    where collection_id = :collection and name = :review_tag_name
+      and not :takes_reviews
+    """,
+)
+
+# The image key is in the batch, by the rule of the gold API: its first 32 bits, modulo
+# the number of shards.
+_IN_BATCH = """(
+    cast(:num_shards as bigint) is null
+    or ('x' || lpad(left({image_key}, 8), 16, '0'))::bit(64)::bigint
+        % cast(:num_shards as bigint) = cast(:shard as bigint)
+)"""
 
 # Each statement with the count that the report takes from it. They run in this order,
 # in one transaction.
@@ -560,37 +706,6 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
-        "view_classes",
-        f"""
-        insert into {SYNC_SCHEMA}.view_classes (dataset, class_names)
-        values (:dataset, cast(:review_class_names as text[]))
-        on conflict (dataset) do update
-            set class_names = excluded.class_names
-            where view_classes.class_names is distinct from excluded.class_names
-        """,
-    ),
-    (
-        "dataset_labels",
-        f"""
-        insert into {SYNC_SCHEMA}.dataset_label (dataset, label_name, class_name)
-        select :dataset, label, class_name
-        from unnest(cast(:labels as text[]), cast(:label_classes as text[]))
-            as given (label, class_name)
-        on conflict (dataset, label_name) do update
-            set class_name = excluded.class_name
-            where dataset_label.class_name <> excluded.class_name
-        """,
-    ),
-    (
-        "review_tag",
-        f"""
-        insert into {SYNC_SCHEMA}.review_tag (tag_id, collection_id)
-        select cast(:review_tag as uuid), :collection
-        where cast(:review_tag as uuid) is not null
-        on conflict (tag_id) do nothing
-        """,
-    ),
-    (
         # A box that LightlyStudio holds with another label or another geometry.
         "changed_box_table",
         f"""
@@ -641,7 +756,9 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
-        # A box that a curator deleted, and that gold still holds, stays deleted.
+        # A box that a curator deleted, and that gold still holds, stays deleted. A
+        # box of a class that the dataset lacks comes with the next run: a gold build
+        # between the classes and the boxes added the class.
         "new_box_table",
         f"""
         create temp table new_box on commit drop as
@@ -649,6 +766,7 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         where not exists (
                 select from annotation_base base where base.sample_id = staged.box_id
             )
+          and exists (select from stage_label label where label.name = staged.label)
           and not {_LATER_EDIT.format(box_id="staged.box_id")}
         """,
     ),
@@ -682,16 +800,18 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
-        # An image of an export dataset that the latest build lacks, with no log entry
-        # after the export.
+        # An image of the batch in an export dataset that the latest build lacks, with
+        # no log entry after the export.
         "removed_image_table",
         f"""
         create temp table removed_image on commit drop as
         select image.sample_id as image_id
         from image
         join sample using (sample_id)
+        join {SYNC_SCHEMA}.loaded_image loaded on loaded.image_id = image.sample_id
         where :is_export
           and sample.collection_id = :collection
+          and {_IN_BATCH.format(image_key="loaded.file_name")}
           and not exists (
                 select from stage_image staged where staged.image_id = image.sample_id
             )

@@ -31,7 +31,10 @@ from lakehouse_cv.contract.manifests import (
     StudioEventsManifest,
 )
 from lakehouse_cv.contract.pixel_groups import PixelGroup
-from lakehouse_cv.contract.studio_events import EVENT_SCHEMA_V2
+from lakehouse_cv.contract.studio_events import (
+    EVENT_SCHEMA_V2,
+    GOLD_STUDIO_DATASET_PREFIX,
+)
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.settings import CvLakePaths
 from lakehouse_cv.sources.studio_events import (
@@ -49,7 +52,7 @@ EXPORT_DATASETS_KEY = dg.AssetKey(["lightlystudio", "export_datasets"])
 
 def name_studio_dataset(group: str) -> str:
     """Name the LightlyStudio dataset of a gold group, as the sync of `studio/` does."""
-    return f"gold.{group}"
+    return f"{GOLD_STUDIO_DATASET_PREFIX}{group}"
 
 
 def build_studio_events_key(group: str) -> dg.AssetKey:

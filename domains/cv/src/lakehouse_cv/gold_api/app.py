@@ -24,16 +24,12 @@ from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from lakehouse_core.lake_store import LakeStore
-from lakehouse_core.manifest_files import read_manifest
 from lakehouse_cv.contract.class_tree import ClassTree
-from lakehouse_cv.contract.deployment_settings import StudioClassSettings
 from lakehouse_cv.contract.manifests import (
     RELEASE_FORMAT_VERSION,
-    SETTINGS_MANIFEST,
     GoldClass,
     GoldGroupManifest,
     ReleaseManifest,
-    SettingsManifest,
 )
 from lakehouse_cv.gold_api.arrow_responses import build_rows_response
 from lakehouse_cv.gold_api.export_queries import (
@@ -84,7 +80,6 @@ from lakehouse_cv.transforms.gold_release import (
     read_release_manifest,
 )
 from lakehouse_cv.transforms.layer_builds import read_silver_manifest
-from lakehouse_cv.transforms.settings_builds import read_settings_build
 
 VECTOR_TABLES = (GoldTable.EMBEDDINGS, GoldTable.CROP_EMBEDDINGS)
 
@@ -325,22 +320,6 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
             build_ids={manifest.classes_build_id for manifest in catalog.values()},
         )
 
-    @app.get("/v1/studio_classes")
-    def list_studio_classes() -> list[GoldClass]:
-        """The classes that LightlyStudio shows: config/studio, else the targets."""
-        catalog = read_gold_catalog(paths)
-        build_ids = {manifest.classes_build_id for manifest in catalog.values()}
-        names = read_studio_class_names(paths)
-        if names is None:
-            names = sorted(
-                {
-                    target
-                    for build_id in build_ids
-                    for target in load_classes(build_id).targets
-                }
-            )
-        return describe_classes(names=names, build_ids=build_ids)
-
     @app.get("/v1/images")
     def list_images(
         row_filter: Annotated[ImageFilter, Query()],
@@ -505,16 +484,3 @@ def create_app(store: LakeStore, silver_cache_dir: Path | None = None) -> FastAP
         return find_export_or_404(spec).classes
 
     return app
-
-
-def read_studio_class_names(paths: CvLakePaths) -> list[str] | None:
-    """Return the classes of the current build of config/studio, or None."""
-    layer_dir = paths.config_dir("studio")
-    path = layer_dir / SETTINGS_MANIFEST
-    if not path.exists():
-        return None
-    manifest = read_manifest(path=path, model=SettingsManifest)
-    settings = read_settings_build(
-        layer_dir=layer_dir, build_id=manifest.build_id, model=StudioClassSettings
-    )
-    return settings.classes

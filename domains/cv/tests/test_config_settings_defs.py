@@ -56,7 +56,6 @@ def _materialize_requests(
 ) -> None:
     assets = {
         config_settings.TRUST_KEY: config_settings.config_trust,
-        config_settings.STUDIO_KEY: config_settings.config_studio,
         config_settings.EXPORT_SPECS_KEY: config_settings.config_export_specs,
     }
     for request in result.run_requests or []:
@@ -101,7 +100,7 @@ def test_unset_settings_fail_the_asset(tmp_path: Path) -> None:
         root=str(tmp_path / "lake"), download_workers=2, request_timeout_seconds=5.0
     )
     result = run_assets(
-        lake=lake, assets=[config_settings.config_studio], raise_on_error=False
+        lake=lake, assets=[config_settings.config_trust], raise_on_error=False
     )
     assert not result.success
 
@@ -115,7 +114,7 @@ def test_the_sensor_adds_specs_and_runs_each_change_once(
     assert dagster_instance.get_dynamic_partitions("export_specs") == ["person_head"]
     assert sorted(
         (request.run_key or "").split(":")[0] for request in first.run_requests or []
-    ) == ["export_specs/person_head", "studio", "trust"]
+    ) == ["export_specs/person_head", "trust"]
     [trust] = [
         request
         for request in first.run_requests or []
@@ -133,16 +132,16 @@ def test_the_sensor_adds_specs_and_runs_each_change_once(
     ).run_requests
 
     # A comment changes no content.
-    studio = settings_dir / "studio.yaml"
-    studio.write_text("# A comment.\n" + studio.read_text())
+    trust = settings_dir / "trust.yaml"
+    trust.write_text("# A comment.\n" + trust.read_text())
     assert not _evaluate_sensor(
         instance=dagster_instance, lake=settings_lake
     ).run_requests
 
-    studio.write_text("classes: [person.n.01]\n")
+    trust.write_text(trust.read_text().replace("match_iou: 0.70", "match_iou: 0.75"))
     changed = _evaluate_sensor(instance=dagster_instance, lake=settings_lake)
     assert [request.asset_selection for request in changed.run_requests or []] == [
-        [config_settings.STUDIO_KEY]
+        [config_settings.TRUST_KEY, *GOLD_GROUP_KEYS.values()]
     ]
 
 
@@ -208,7 +207,7 @@ def test_the_sensor_skips_an_invalid_file_and_runs_the_others(
     result = _evaluate_sensor(instance=dagster_instance, lake=settings_lake)
     assert sorted(
         (request.run_key or "").split(":")[0] for request in result.run_requests or []
-    ) == ["export_specs/person_head", "studio"]
+    ) == ["export_specs/person_head"]
 
 
 def test_the_sensor_runs_nothing_without_the_settings_dir(

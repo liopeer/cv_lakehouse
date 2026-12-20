@@ -61,11 +61,14 @@ def create_embedding_staging_table(session: Session) -> None:
 def stage_names(session: Session, table: str, ids: dict[str, UUID]) -> None:
     """Fill `stage_label` or `stage_tag`, which map a name onto its id."""
     column = "label_id" if table == "stage_label" else "tag_id"
-    for name, value in ids.items():
-        session.execute(
-            text(f"insert into {table} (name, {column}) values (:name, :value)"),
-            {"name": name, "value": value},
-        )
+    # A gold group shows more than 1000 classes, so the names go in one statement.
+    session.execute(
+        text(
+            f"insert into {table} (name, {column}) "
+            "select * from unnest(cast(:names as text[]), cast(:values as uuid[]))"
+        ),
+        {"names": list(ids), "values": list(ids.values())},
+    )
 
 
 def name_gold_namespace(group: str) -> str:

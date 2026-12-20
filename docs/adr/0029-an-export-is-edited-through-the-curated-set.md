@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0029: An export is edited through the curated set
 
-- Status: accepted
+- Status: accepted. The classes of a review in rule 16 are superseded by 0038.
 - Date: 2026-12-19
 
 ## Context

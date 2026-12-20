@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025–2026 Lionel Peer
 #
-"""Map a gold group or a silver set onto the Studio datasets that hold it.
+"""Map a gold group, a silver set or an export onto the Studio datasets that hold it.
 
-LightlyStudio holds about 1M images per dataset. A gold group at or under the cap is one
-Studio dataset, `gold.<group>`. A larger group is one Studio dataset per shard, such as
-`gold.open_images.2-of-4`. A silver set is the read-only dataset `<set>_READONLY`, and
-an export with `studio: true` the dataset `<spec>_EXPORT`, with shards the same way. A
-plan is stored once, so an image never moves to another Studio dataset.
+A gold group is one Studio dataset, `gold.<group>`, whatever its size (ADR 0038). A
+silver set is the read-only dataset `<set>_READONLY`, and an export with `studio: true`
+the dataset `<spec>_EXPORT`. A silver set or an export over the cap is one Studio
+dataset per shard, such as `lvis_READONLY.2-of-4`. A plan is stored once, so an image
+never moves to another Studio dataset.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 
 from pydantic import BaseModel, ConfigDict
@@ -28,6 +29,8 @@ from cv_lakehouse_studio.gold_client import (
     ViewSlice,
 )
 from cv_lakehouse_studio.sync_state import SYNC_SCHEMA
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_IMAGES_PER_DATASET = 500_000
 GOLD_DATASET_PREFIX = "gold"
@@ -65,26 +68,37 @@ def is_export(name: str) -> bool:
 
 
 def read_or_plan_studio_datasets(
-    *, session: Session, client: GoldClient, group: GoldGroup, max_images: int
+    *, session: Session, group: GoldGroup
 ) -> list[StudioDataset]:
-    """Return the stored plan of the group, or plan it and store it."""
+    """Return the stored plan of the group, or plan it and store it.
+
+    A sync before ADR 0038 planned shards over the cap. A plan of shards that hold no
+    image gives way to one Studio dataset. A plan of shards that hold images stays, so
+    no image moves.
+    """
     stored = _read_studio_datasets(session=session, group=group.group)
-    if stored:
+    if len(stored) == 1:
         return stored
-    planned = plan_studio_datasets(client=client, group=group, max_images=max_images)
+    if stored:
+        if _holds_images(session=session, group=group.group):
+            logger.warning(
+                f"The gold group {group.group} keeps the shards of an older plan, as "
+                "they hold images. Delete them to load the group as one dataset."
+            )
+            return stored
+        _delete_studio_datasets(session=session, group=group.group)
+    planned = plan_studio_datasets(group)
     _store_studio_datasets(session=session, studio_datasets=planned)
     return planned
 
 
-def plan_studio_datasets(
-    *, client: GoldClient, group: GoldGroup, max_images: int
-) -> list[StudioDataset]:
-    return _plan_shards(
-        client=client,
-        name=name_group_dataset(group.group),
-        whole=GoldSlice(group=group.group),
-        max_images=max_images,
-    )
+def plan_studio_datasets(group: GoldGroup) -> list[StudioDataset]:
+    return [
+        StudioDataset(
+            name=name_group_dataset(group.group),
+            view_slice=GoldSlice(group=group.group),
+        )
+    ]
 
 
 def read_or_plan_read_only_datasets(
@@ -216,6 +230,28 @@ def _read_studio_datasets(session: Session, group: str) -> list[StudioDataset]:
         )
         for name, shard, num_shards in rows
     ]
+
+
+def _holds_images(*, session: Session, group: str) -> bool:
+    return session.execute(
+        text(
+            f"""
+            select exists (
+                select from {SYNC_SCHEMA}.loaded_image where dataset = :dataset
+            )
+            """
+        ),
+        {"dataset": name_group_dataset(group)},
+    ).scalar_one()
+
+
+def _delete_studio_datasets(*, session: Session, group: str) -> None:
+    session.execute(
+        text(
+            f"delete from {SYNC_SCHEMA}.studio_group_dataset where gold_group = :group"
+        ),
+        {"group": group},
+    )
 
 
 def _store_studio_datasets(

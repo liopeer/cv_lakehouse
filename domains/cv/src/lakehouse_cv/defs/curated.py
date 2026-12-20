@@ -73,7 +73,7 @@ from lakehouse_cv.transforms.layer_builds import (
 CURATED_KEY = dg.AssetKey(["silver", CURATED_DATASET])
 
 # Bump this when the fold or the columns change.
-CURATED_LOGIC_VERSION = "2"
+CURATED_LOGIC_VERSION = "3"
 
 GROUPS: tuple[str, ...] = tuple(sorted(group.value for group in PixelGroup))
 

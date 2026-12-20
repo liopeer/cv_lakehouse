@@ -242,6 +242,33 @@ def test_an_image_that_the_build_lacks_leaves_the_dataset() -> None:
         assert _fetch(query) == [(0,)]
 
 
+def test_an_image_that_the_build_lacks_leaves_a_dataset_synced_in_batches() -> None:
+    client = _make_client()
+    _sync(client)
+    _drop_image_from_the_build(client)
+
+    reports = sync_every_group(client=client, image_base=IMAGE_BASE, images_per_batch=1)
+
+    assert (reports[-1].num_batches, reports[-1].num_removed_images) == (1, 1)
+    assert _fetch_export_images() == {_sample(KEEP["image_key"])}
+
+    more = [
+        make_image(file_name=f"more{n}.jpg", role="train", image_path=f"t/{n}.jpg")
+        for n in range(4)
+    ]
+    client.exports[SPEC].images = [KEEP, *more[:3]]
+    sync_every_group(client=client, image_base=IMAGE_BASE, images_per_batch=1)
+    client.exports[SPEC].images = [KEEP, *more[1:]]
+
+    reports = sync_every_group(client=client, image_base=IMAGE_BASE, images_per_batch=1)
+
+    # A batch removes only the images of its own shard.
+    assert (reports[-1].num_batches, reports[-1].num_removed_images) == (4, 1)
+    assert _fetch_export_images() == {
+        _sample(image["image_key"]) for image in [KEEP, *more[1:]]
+    }
+
+
 def test_an_image_with_an_edit_after_the_export_stays_until_the_export_holds_it() -> (
     None
 ):

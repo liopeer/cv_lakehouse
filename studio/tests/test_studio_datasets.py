@@ -11,35 +11,32 @@ from cv_lakehouse_studio.studio_datasets import (
     name_read_only_dataset,
     plan_studio_datasets,
 )
-from tests.fakes import DATASET, GROUP, FakeGoldClient, make_image
+from cv_lakehouse_studio.sync import split_into_batches
+from tests.fakes import GROUP, FakeGoldClient, derive_key, select_shard
 
 
-def _plan(client: FakeGoldClient, max_images: int) -> list[StudioDataset]:
-    (group,) = client.read_meta().groups
-    return plan_studio_datasets(client=client, group=group, max_images=max_images)
-
-
-def test_a_group_at_the_cap_stays_one_studio_dataset() -> None:
-    assert _plan(client=FakeGoldClient(), max_images=2) == [
+def test_a_group_is_one_studio_dataset() -> None:
+    (group,) = FakeGoldClient().read_meta().groups
+    assert plan_studio_datasets(group) == [
         StudioDataset(name="gold.faces", view_slice=GoldSlice(group=GROUP))
     ]
 
 
-def test_a_group_over_the_cap_is_split_into_shards() -> None:
-    client = FakeGoldClient(
-        more_images=[
-            make_image(file_name=f"{n}.jpg", role="train", image_path=f"t/{n}.jpg")
-            for n in range(4)
-        ]
-    )
-    plan = _plan(client=client, max_images=2)
+def test_the_batches_of_a_shard_hold_each_image_of_the_shard_once() -> None:
+    shard = GoldSlice(group=GROUP, shard=1, num_shards=3)
+    batches = split_into_batches(view_slice=shard, num_batches=4)
 
-    assert [studio.name for studio in plan] == [
-        f"{DATASET}.1-of-3",
-        f"{DATASET}.2-of-3",
-        f"{DATASET}.3-of-3",
-    ]
-    assert plan[1].view_slice == GoldSlice(group=GROUP, shard=1, num_shards=3)
+    assert [batch.shard for batch in batches] == [1, 4, 7, 10]
+    assert {batch.num_shards for batch in batches} == {12}
+    for key in (derive_key(str(n)) for n in range(200)):
+        holders = [
+            batch
+            for batch in batches
+            if select_shard(image_key=key, num_shards=12) == batch.shard
+        ]
+        in_shard = select_shard(image_key=key, num_shards=3) == 1
+        assert len(holders) == (1 if in_shard else 0)
+    assert split_into_batches(view_slice=shard, num_batches=1) == [shard]
 
 
 def test_a_sample_id_is_a_digest_of_the_group_and_the_key() -> None:

@@ -88,6 +88,9 @@ class ExportClass(BaseModel):
 
     label: str
     class_name: str
+    # Every synset of the target, the root first. A review in LightlyStudio states
+    # them all.
+    synsets: list[str]
 
 
 class ServedExport(BaseModel):
@@ -141,7 +144,11 @@ def find_served_export(*, paths: CvLakePaths, name: str) -> ServedExport | None:
         fingerprint=manifest.fingerprint,
         last_event=manifest.last_event,
         classes=[
-            ExportClass(label=target, class_name=spec.root_synset(target))
+            ExportClass(
+                label=target,
+                class_name=spec.root_synset(target),
+                synsets=list(spec.classes[target]),
+            )
             for target in spec.target_names
         ],
     )

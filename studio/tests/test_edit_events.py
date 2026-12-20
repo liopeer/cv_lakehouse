@@ -23,7 +23,6 @@ from tests import curator
 from tests.fakes import (
     BOX_1,
     BOX_2,
-    CLASS_NAMES,
     DATASET,
     GOLD_BOX_1,
     GOLD_BOX_2,
@@ -94,27 +93,6 @@ def _tombstone(box_id: str) -> dict:
         w=None,
         h=None,
     )
-
-
-def _review(image_id: str, image_key: str, **fields) -> dict:
-    return {
-        "kind": "review",
-        "dataset": DATASET,
-        "image_key": image_key,
-        "box_id": image_id,
-        "is_deleted": False,
-        "label_name": None,
-        "class_name": None,
-        "x": None,
-        "y": None,
-        "w": None,
-        "h": None,
-        "supersedes": None,
-        "classes": CLASS_NAMES,
-        "box_ids": [],
-        "drawn_box_ids": [],
-        **fields,
-    }
 
 
 @pytest.mark.usefixtures("synced")
@@ -223,16 +201,16 @@ def test_the_export_answers_503_before_the_first_sync(database_url: str) -> None
     assert client.get(f"/v1/datasets/{DATASET}/events").status_code == 503
 
 
-def test_the_edits_of_a_sharded_group_come_under_the_group_dataset(
+def test_the_edits_of_a_group_synced_in_batches_come_under_its_dataset(
     database_url: str,
 ) -> None:
-    sync_every_group(client=FakeGoldClient(), image_base="/lake", max_images=1)
+    sync_every_group(client=FakeGoldClient(), image_base="/lake", images_per_batch=1)
     curator.relabel_box(box_id=BOX_1, label_name="other")
     assert _publish(database_url) == [_event(BOX_1, label_name="other")]
 
 
 def test_a_label_that_is_a_synset_is_its_own_class(database_url: str) -> None:
-    client = FakeGoldClient(class_names=["face", "person.n.01"])
+    client = FakeGoldClient(class_names=["face", "license_plate", "person.n.01"])
     sync_every_group(client=client, image_base="/lake")
     curator.relabel_box(box_id=BOX_1, label_name="person.n.01")
 
@@ -262,106 +240,12 @@ def test_an_edited_box_supersedes_every_member_of_its_gold_box(
 
 
 @pytest.mark.usefixtures("synced")
-def test_a_review_holds_the_classes_and_the_boxes_on_the_image(
-    database_url: str,
-) -> None:
-    drawn = curator.draw_box(
-        image_id=IMAGE_A, label_name="face", x=1, y=2, width=3, height=4
-    )
-    assert _publish(database_url) is not None
-    curator.tag_image(IMAGE_A)
-
-    assert _publish(database_url) == [
-        _review(
-            IMAGE_A,
-            GOLD_IMAGE_A,
-            box_ids=sorted([GOLD_BOX_1, GOLD_BOX_2]),
-            drawn_box_ids=[drawn],
-        )
-    ]
-
-
-@pytest.mark.usefixtures("synced")
-def test_an_untagged_image_takes_the_review_back(database_url: str) -> None:
-    curator.tag_image(IMAGE_B)
-    assert _publish(database_url) == [_review(IMAGE_B, GOLD_IMAGE_B)]
-
-    curator.untag_image(IMAGE_B)
-
-    assert _publish(database_url) == [
-        _review(
-            IMAGE_B,
-            GOLD_IMAGE_B,
-            is_deleted=True,
-            classes=None,
-            box_ids=None,
-            drawn_box_ids=None,
-        )
-    ]
-
-
-@pytest.mark.usefixtures("synced")
-def test_a_deleted_review_tag_takes_every_review_back(database_url: str) -> None:
-    curator.tag_image(IMAGE_B)
-    assert _publish(database_url) is not None
-
-    curator.delete_review_tag()
-
-    (event,) = _publish(database_url) or []
-    assert (event["kind"], event["box_id"], event["is_deleted"]) == (
-        "review",
-        IMAGE_B,
-        True,
-    )
-
-
-@pytest.mark.usefixtures("synced")
-def test_a_review_names_a_box_that_a_curator_edited_by_its_studio_id(
-    database_url: str,
-) -> None:
-    curator.relabel_box(box_id=BOX_1, label_name="other")
-    assert _publish(database_url) is not None
-    curator.tag_image(IMAGE_A)
-
-    (review,) = _publish(database_url) or []
-    assert review["box_ids"] == sorted([BOX_1, GOLD_BOX_2])
-
-
-@pytest.mark.usefixtures("synced")
-def test_a_renamed_review_tag_keeps_the_review(database_url: str) -> None:
-    curator.tag_image(IMAGE_B)
-    assert _publish(database_url) == [_review(IMAGE_B, GOLD_IMAGE_B)]
-
-    curator.rename_review_tag("checked")
-    sync_every_group(client=FakeGoldClient(), image_base="/lake")
-
-    assert _publish(database_url) == [_review(IMAGE_B, GOLD_IMAGE_B)]
-    curator.untag_image(IMAGE_B, tag_name="checked")
-    (withdrawal,) = _publish(database_url) or []
-    assert withdrawal["is_deleted"]
-
-
-@pytest.mark.usefixtures("synced")
 def test_a_curator_tag_other_than_the_review_tag_is_no_event(
     database_url: str,
 ) -> None:
     curator.tag_image(IMAGE_A, tag_name="role/val")
 
     assert _publish(database_url) is None
-
-
-@pytest.mark.usefixtures("synced")
-def test_a_review_keeps_the_sync_writing_the_image(database_url: str) -> None:
-    curator.tag_image(IMAGE_A)
-    client = FakeGoldClient(image_paths=("moved/a.jpg", "moved/b.jpg"))
-
-    sync_every_group(client=client, image_base="/lake")
-
-    with psycopg.connect(database_url) as connection:
-        paths = connection.execute(
-            "select file_path_abs from image order by file_name"
-        ).fetchall()
-    assert paths == [("/lake/moved/a.jpg",), ("/lake/moved/b.jpg",)]
 
 
 @pytest.mark.usefixtures("synced")

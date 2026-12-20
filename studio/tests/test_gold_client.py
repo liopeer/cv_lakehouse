@@ -45,13 +45,7 @@ def test_iter_pages_follows_the_cursor_to_the_last_page() -> None:
         embedding_rows_per_page=2,
         transport=httpx.MockTransport(respond),
     )
-    pages = list(
-        client.iter_pages(
-            table="boxes",
-            view_slice=GoldSlice(group="faces"),
-            collapse_to=["face.n.01", "head.n.01"],
-        )
-    )
+    pages = list(client.iter_pages(table="boxes", view_slice=GoldSlice(group="faces")))
 
     assert [page.column("box_id").to_pylist() for page in pages] == [["a", "b"], ["c"]]
     assert [request.url.params.get("after") for request in requests] == [None, "b"]
@@ -59,14 +53,15 @@ def test_iter_pages_follows_the_cursor_to_the_last_page() -> None:
         request.headers["Accept"] == ARROW_STREAM_MEDIA_TYPE
         and request.url.params["group"] == "faces"
         and request.url.params["release"] == "draft"
-        and request.url.params.get_list("collapse_to") == ["face.n.01", "head.n.01"]
+        and "collapse_to" not in request.url.params
         for request in requests
     )
 
 
 def test_read_meta_and_class_names_parse_the_api_answers() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/studio_classes":
+        if request.url.path == "/v1/classes":
+            assert request.url.params.get_list("group") == ["coco"]
             return httpx.Response(
                 status_code=200,
                 json=[{"class_name": "person.n.01", "display_name": "person"}],
@@ -99,7 +94,7 @@ def test_read_meta_and_class_names_parse_the_api_answers() -> None:
         embedding_rows_per_page=2,
         transport=httpx.MockTransport(respond),
     )
-    assert client.read_studio_class_names() == ["person.n.01"]
+    assert client.read_group_class_names("coco") == ["person.n.01"]
     meta = client.read_meta()
     assert [(group.group, group.build_id) for group in meta.groups] == [("coco", "b1")]
     assert meta.groups[0].last_event is None

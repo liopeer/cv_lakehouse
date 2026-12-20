@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0028: Curator edits and reviews are an annotation set
 
-- Status: accepted
+- Status: accepted. Rule 30, and rules 14 and 23 for gold datasets, are superseded by 0038.
 - Date: 2026-12-19
 
 ## Context
