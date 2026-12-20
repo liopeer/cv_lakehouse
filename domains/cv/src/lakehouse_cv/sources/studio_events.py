@@ -81,6 +81,19 @@ def read_event_listing(
     return listing
 
 
+def read_export_dataset_names(
+    *, client: httpx.Client, export_url: str
+) -> list[str] | None:
+    """Return the export datasets that the sync planned, or None for an export that
+    lists no datasets.
+    """
+    response = client.get(f"{export_url.rstrip('/')}/v1/datasets")
+    if response.status_code == httpx.codes.NOT_FOUND:
+        return None
+    response.raise_for_status()
+    return sorted(response.json()["exports"])
+
+
 def fetch_new_event_files(
     *,
     client: httpx.Client,
@@ -159,6 +172,12 @@ def reject_changed_event_files(
                 f"Event file {stored.sequence} is {stored.event_file_id} in the asset, "
                 f"and the export now lists {published.event_file_id}."
             )
+    reject_changed_pinned_files(events_dir=events_dir, stored_files=stored_files)
+
+
+def reject_changed_pinned_files(
+    *, events_dir: UPath, stored_files: Sequence[StudioEventFile]
+) -> None:
     for stored in stored_files:
         path = events_dir / stored.file.path
         if (

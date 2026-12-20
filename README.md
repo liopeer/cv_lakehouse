@@ -144,8 +144,9 @@ annotation set, `silver/curated`, which feeds the merge in gold. See
   false and false. A change of the columns rebuilds every set, so they stay. Gold copies
   `origin` and drops the two flags.
 
-`silver/curated` folds the event files of every `studio/<group>_events`. Its tables are
-keyed by the image key, the sha256 of the image bytes:
+`silver/curated` folds the event files of every `studio/<group>_events` and of
+`studio/export_events`. Its tables are keyed by the image key, the sha256 of the image
+bytes:
 
 | Table | Row |
 | --- | --- |
@@ -154,6 +155,8 @@ keyed by the image key, the sha256 of the image bytes:
 | `coverage` | a class that the dataset shows, on a reviewed image, with the status `exhaustive` |
 | `confirmations` | a box that was on a reviewed image |
 
+- The rows of one LightlyStudio database fold in the order of its log, across its gold
+  and export datasets.
 - The last event of a LightlyStudio box wins. An event that supersedes a curated box
   replaces it, and takes over what it superseded.
 - The last review of an image in a chain wins. A review that the curator took back
@@ -721,6 +724,10 @@ $CV_LAKEHOUSE_ROOT/
   studio/<group>_events/         the edits and reviews of the curators of one gold group
     _events.json                 every event file, with its checksum and schema version
     events/<chain>/<id>/events.parquet   one immutable event file
+  studio/export_events/          the edits and reviews of the curators of every export dataset
+    _export_events.json          the latest manifest: every event file of each dataset
+    versions/<data version>.json the manifest of each data version
+    <spec>_EXPORT/events/<chain>/<id>/events.parquet   one immutable event file
   silver/<dataset>/
     _silver.json                     the current build
     builds/<id>/images/<split>.parquet   one row per image
@@ -796,6 +803,18 @@ The loop, each step by hand:
 4. The next sync writes gold. A box with an edit after `last_event` stays as the curator
    left it.
 
+An export whose spec has `studio: true` is the editable dataset `<spec>_EXPORT`, with
+the targets as labels. See
+[ADR 0029](docs/adr/0029-an-export-is-edited-through-the-curated-set.md).
+
+1. A curator edits or reviews the export dataset. An edit takes the root synset of its
+   label, the first synset of the target, and supersedes the silver boxes in the box.
+2. Materialize `studio/export_events`. It fetches the event files of every export
+   dataset that the export of `studio/` lists.
+3. Materialize `silver/curated`, the gold groups and `exports/build[<spec>]`.
+4. The next sync writes the new export build. An image that the build lacks leaves,
+   unless it has an edit after `last_event` of the export.
+
 ## Bronze
 
 Bronze pins each dataset complete and raw. It downloads the files, or links a complete
@@ -856,9 +875,11 @@ has no box, and neither has some larger face.
 
 A curator fixes annotations in LightlyStudio. The LightlyStudio database logs every edit
 and every review. The export of [studio/](studio/README.md) publishes them as event
-files. The asset `studio/<group>_events` pins the files of one gold group, as bronze
-pins a publisher (ADR 0022). See
-[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md).
+files. The asset `studio/<group>_events` pins the files of one gold group, and
+`studio/export_events` the files of every export dataset, as bronze pins a publisher
+(ADR 0022). See
+[ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md) and
+[ADR 0029](docs/adr/0029-an-export-is-edited-through-the-curated-set.md).
 
 ```bash
 export CV_LAKEHOUSE_STUDIO_EXPORT_URL=http://studio-sync:8002

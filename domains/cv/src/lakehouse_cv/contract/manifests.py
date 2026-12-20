@@ -19,6 +19,7 @@ SILVER_MANIFEST = "_silver.json"
 EMBEDDINGS_MANIFEST = "_embeddings.json"
 GOLD_MANIFEST = "_gold.json"
 STUDIO_EVENTS_MANIFEST = "_events.json"
+EXPORT_EVENTS_MANIFEST = "_export_events.json"
 RELEASE_MANIFEST = "_release.json"
 # The copy of the manifest inside a build directory. A run writes it after every other
 # file of the build, so a build that holds it is whole.
@@ -72,8 +73,11 @@ class EventMarker(BaseModel):
 
 
 class StudioEventsManifest(BaseModel):
-    """The event files of one gold group, in the order that the asset pinned them."""
+    """The event files of one LightlyStudio dataset, in the order that the asset pinned
+    them.
+    """
 
+    # The gold group, or the export dataset `<spec>_EXPORT`.
     group: str
     event_files: list[StudioEventFile] = Field(default_factory=list)
 
@@ -83,6 +87,12 @@ class StudioEventsManifest(BaseModel):
             return None
         last = self.event_files[-1]
         return EventMarker(chain_id=last.chain_id, log_sequence=last.last_log_sequence)
+
+
+class ExportEventsManifest(BaseModel):
+    """The event files of every export dataset. See ADR 0029."""
+
+    datasets: list[StudioEventsManifest] = Field(default_factory=list)
 
 
 def builds_dir(layer_dir: UPath) -> UPath:

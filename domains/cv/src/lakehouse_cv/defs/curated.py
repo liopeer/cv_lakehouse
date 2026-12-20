@@ -32,11 +32,19 @@ from lakehouse_cv.defs.config import CONFIG_CLASSES_KEY
 from lakehouse_cv.defs.media import build_image_files_key
 from lakehouse_cv.defs.resources import CvLakeResource
 from lakehouse_cv.defs.studio_events import (
+    EXPORT_EVENTS_KEY,
+    EXPORT_EVENTS_NAME,
+    NO_EVENT_DATA_VERSION,
     build_studio_events_key,
     derive_events_data_version,
+    locate_dataset_events_dir,
+    read_export_events_manifest,
     read_studio_events_manifest,
 )
-from lakehouse_cv.defs.upstream_builds import read_upstream_build_id
+from lakehouse_cv.defs.upstream_builds import (
+    read_optional_upstream_build_id,
+    read_upstream_build_id,
+)
 from lakehouse_cv.sources.base import AnnotationOnlySource
 from lakehouse_cv.sources.source_registry import (
     IMAGE_SOURCE_BY_DATASET,
@@ -65,7 +73,7 @@ from lakehouse_cv.transforms.layer_builds import (
 CURATED_KEY = dg.AssetKey(["silver", CURATED_DATASET])
 
 # Bump this when the fold or the columns change.
-CURATED_LOGIC_VERSION = "1"
+CURATED_LOGIC_VERSION = "2"
 
 GROUPS: tuple[str, ...] = tuple(sorted(group.value for group in PixelGroup))
 
@@ -73,14 +81,22 @@ GROUPS: tuple[str, ...] = tuple(sorted(group.value for group in PixelGroup))
 def read_recorded_manifests(
     *, lake: CvLakeResource, event_builds: Mapping[str, str]
 ) -> list[StudioEventsManifest]:
-    """Return the pinned files of each group as of its recorded data version."""
+    """Return the pinned files of each group and of each export dataset as of its
+    recorded data version.
+    """
     return [
-        select_recorded_event_files(
-            manifest=read_studio_events_manifest(paths=lake.paths, group=group),
-            data_version=event_builds[group],
-            digest=derive_events_data_version,
-        )
-        for group in GROUPS
+        *(
+            select_recorded_event_files(
+                manifest=read_studio_events_manifest(paths=lake.paths, group=group),
+                data_version=event_builds[group],
+                digest=derive_events_data_version,
+            )
+            for group in GROUPS
+        ),
+        *read_export_events_manifest(
+            paths=lake.paths,
+            data_version=event_builds.get(EXPORT_EVENTS_NAME, NO_EVENT_DATA_VERSION),
+        ).datasets,
     ]
 
 
@@ -120,7 +136,9 @@ def fold_recorded_events(
         name
         for manifest in manifests
         for name in collect_v1_image_names(
-            events_dir=lake.paths.studio_events_dir(manifest.group),
+            events_dir=locate_dataset_events_dir(
+                paths=lake.paths, dataset=manifest.group
+            ),
             event_files=manifest.event_files,
         )
     }
@@ -137,7 +155,9 @@ def fold_recorded_events(
     )
     pinned = read_pinned_events(
         events_dirs={
-            manifest.group: lake.paths.studio_events_dir(manifest.group)
+            manifest.group: locate_dataset_events_dir(
+                paths=lake.paths, dataset=manifest.group
+            )
             for manifest in manifests
         },
         manifests=manifests,
@@ -168,6 +188,7 @@ def _select_image_sources(manifests: list[StudioEventsManifest]) -> list[str]:
     key=CURATED_KEY,
     deps=[
         *(build_studio_events_key(group) for group in GROUPS),
+        EXPORT_EVENTS_KEY,
         CONFIG_CLASSES_KEY,
         *(build_image_files_key(source) for source in IMAGE_SOURCES),
     ],
@@ -175,9 +196,10 @@ def _select_image_sources(manifests: list[StudioEventsManifest]) -> list[str]:
     kinds={"silver", "parquet"},
     code_version=sha256_fingerprint([CURATED_LOGIC_VERSION]),
     description=(
-        "The edits and reviews of the curators in LightlyStudio, as one annotation "
-        "set keyed by the image key: the boxes, the boxes of other sets that they "
-        "replace, the reviewed classes and the kept boxes."
+        "The edits and reviews of the curators in the gold and export datasets of "
+        "LightlyStudio, as one annotation set keyed by the image key: the boxes, the "
+        "boxes of other sets that they replace, the reviewed classes and the kept "
+        "boxes."
     ),
     metadata=build_table_schema_metadata(CURATED_TABLES),
 )
@@ -187,10 +209,17 @@ def silver_curated(
     classes_build_id = read_upstream_build_id(context=context, key=CONFIG_CLASSES_KEY)
     class_names = read_class_names(lake=lake, build_id=classes_build_id)
     event_builds = {
-        group: read_upstream_build_id(
-            context=context, key=build_studio_events_key(group)
+        **{
+            group: read_upstream_build_id(
+                context=context, key=build_studio_events_key(group)
+            )
+            for group in GROUPS
+        },
+        # Before its first run, the asset holds no file.
+        EXPORT_EVENTS_NAME: read_optional_upstream_build_id(
+            context=context, key=EXPORT_EVENTS_KEY
         )
-        for group in GROUPS
+        or NO_EVENT_DATA_VERSION,
     }
     manifests = read_recorded_manifests(lake=lake, event_builds=event_builds)
     # A media build matters only to a version 1 file, so only such a file reads one.
