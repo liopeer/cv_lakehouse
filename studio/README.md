@@ -40,7 +40,7 @@ no code with `cv_lakehouse`.
 - An image carries the tag `role/<role>`.
 - An image carries the tag `finding/<check>` of each check of the image in
   `/v1/work_queue`. A tag that the queue no longer names leaves. A gold build without a
-  queue keeps the tags. See
+  queue, or a gold API before the shards of the queue, keeps the tags. See
   [ADR 0039](../docs/adr/0039-a-gold-image-carries-a-tag-per-finding.md).
 - The boxes are in the annotation collection `lakehouse`.
 - The id of a sample is a digest of the group and the key in gold: the `image_key` of

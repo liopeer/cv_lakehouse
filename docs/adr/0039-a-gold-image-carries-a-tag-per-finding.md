@@ -25,7 +25,8 @@ served one group whole, with no shard.
 4. `/v1/work_queue` takes `shard` and `num_shards`, with the rule of ADR 0011. Each batch
    reads the queue of its own shard, in its own transaction.
 5. A gold build without a queue tells no finding. The sync then keeps the finding links
-   of the dataset.
+   of the dataset. A gold API before the shards of the queue answers 404 or 422. The
+   sync then keeps the links too, and logs a warning.
 6. The sync creates a tag of a check when the queue first names the check. A tag that
    no image carries stays.
 7. The sync writes the links under its own origin, so the edit log records nothing. The
@@ -35,5 +36,6 @@ served one group whole, with no shard.
 
 - A curator selects the images of one check by its tag, such as `finding/contested`.
 - A link that a curator adds to or removes from a finding tag lasts until the next sync.
-- A studio release with this record needs a gold API with the shards of the queue.
-  Deploy the app release first.
+- A studio release with this record runs against an older gold API, without finding
+  tags. Deploy the studio release first, as ADR 0038 needs. The tags come with the app
+  release.
