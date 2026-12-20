@@ -1,0 +1,48 @@
+<!--
+SPDX-License-Identifier: MIT
+Copyright (c) 2025–2026 Lionel Peer
+-->
+# Training
+
+The scripts that train a detector on an export release. The project stays outside the
+workspace. It has its own lock, which installs the ROCm build of torch.
+
+`train_object_detection.py` trains with the defaults of lightly-train. It takes the model,
+the run directory and the data config that the fetch prints. The default model is
+`ltdetrv2-s-coco`, the LT-DETRv2 small model with its COCO weights.
+
+## Train on dlmachine
+
+The host has a Radeon RX 7900 XTX (gfx1100) and ROCm 7.2. The data goes to the 8 TB disk.
+
+1. Install uv, and clone the repository:
+
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   git clone https://github.com/liopeer/cv_lakehouse.git ~/cv_lakehouse
+   ```
+
+2. Export `CV_LAKEHOUSE_ROOT` and `CV_LAKEHOUSE_STORAGE_OPTIONS`, as the Dagster
+   deployment sets them.
+
+3. Fetch the release, check each image, and save the data config:
+
+   ```bash
+   cd ~/cv_lakehouse
+   RELEASE_DIR=/mnt/8_tb/datasets/releases/person_head_face/r0001
+   mkdir -p $RELEASE_DIR
+   make -s fetch-release SPEC=person_head_face RELEASE=1 VERIFY=1 OUT=$RELEASE_DIR \
+       > $RELEASE_DIR/data.yaml
+   ```
+
+4. Start the run in a tmux session:
+
+   ```bash
+   make -C train train DATA_CONFIG=$RELEASE_DIR/data.yaml \
+       OUT=/mnt/8_tb/runs/person_head_face_r0001_ltdetrv2-s
+   ```
+
+5. Watch the run with `make -C train tensorboard OUT=<run directory>`.
+
+The last checkpoint goes to `<OUT>/checkpoints/last.ckpt`. The best model goes to
+`<OUT>/exported_models/exported_best.pt`.

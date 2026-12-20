@@ -14,6 +14,7 @@ This is a uv workspace of Dagster projects. It has one lock file, `uv.lock`.
 | `domains/cv/` | The computer vision domain, the package `lakehouse_cv`. One Dagster code location. |
 | `studio/` | LightlyStudio and its sync. A member of the workspace, with its own images. |
 | `triton/` | The embedding server. It is outside the workspace, and has its own lock. |
+| `train/` | The training scripts. It is outside the workspace, and has its own lock. |
 | `docs/adr/` | The architecture decision records. |
 | `tests/` | The tests that check the whole repository. |
 
