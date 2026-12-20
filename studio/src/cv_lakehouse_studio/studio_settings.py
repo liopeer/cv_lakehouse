@@ -8,7 +8,10 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from cv_lakehouse_studio.studio_datasets import DEFAULT_MAX_IMAGES_PER_DATASET
-from cv_lakehouse_studio.sync import DEFAULT_STATEMENT_TIMEOUT_SECONDS
+from cv_lakehouse_studio.sync import (
+    DEFAULT_IMAGES_PER_BATCH,
+    DEFAULT_STATEMENT_TIMEOUT_SECONDS,
+)
 
 
 class StudioSettings(BaseSettings):
@@ -29,8 +32,11 @@ class StudioSettings(BaseSettings):
     image_base: str
     sync_interval_seconds: float = Field(default=3600.0, gt=0)
     export_port: int = 8002
-    # LightlyStudio holds about 1M images per dataset. A larger gold dataset is split.
+    # Over this many images, a read-only dataset or an export dataset is split. A gold
+    # dataset is never split.
     max_images_per_dataset: int = Field(default=DEFAULT_MAX_IMAGES_PER_DATASET, gt=0)
+    # The sync writes each batch of this many images in one transaction.
+    images_per_batch: int = Field(default=DEFAULT_IMAGES_PER_BATCH, gt=0)
     request_timeout_seconds: float = Field(default=300.0, gt=0)
     # A sync statement that runs longer fails the run, and the next run tries again.
     statement_timeout_seconds: float = Field(

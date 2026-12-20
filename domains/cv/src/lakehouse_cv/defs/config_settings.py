@@ -19,9 +19,7 @@ from yaml import YAMLError
 
 from lakehouse_cv.contract.deployment_settings import (
     EXPORT_SPEC_SUFFIX,
-    STUDIO_FILE,
     TRUST_FILE,
-    StudioClassSettings,
     TrustSettings,
 )
 from lakehouse_cv.contract.export_specs import ExportSpec
@@ -38,7 +36,6 @@ from lakehouse_cv.transforms.settings_builds import (
 SETTINGS_LOGIC_VERSION = "1"
 
 TRUST_KEY = dg.AssetKey(["config", "trust"])
-STUDIO_KEY = dg.AssetKey(["config", "studio"])
 EXPORT_SPECS_KEY = dg.AssetKey(["config", "export_specs"])
 EXPORT_SPEC_PARTITIONS_NAME = "export_specs"
 EXPORT_SPEC_PARTITIONS = dg.DynamicPartitionsDefinition(
@@ -127,25 +124,6 @@ def config_trust(
 
 
 @dg.asset(
-    key=STUDIO_KEY,
-    group_name="config",
-    kinds={"config", "yaml"},
-    code_version=SETTINGS_LOGIC_VERSION,
-    description="The classes that LightlyStudio shows, from the deployment settings.",
-)
-def config_studio(
-    context: dg.AssetExecutionContext, lake: CvLakeResource
-) -> dg.MaterializeResult:
-    source = read_validated_settings(
-        path=find_settings_file(lake=lake, file_name=STUDIO_FILE),
-        model=StudioClassSettings,
-    )
-    return materialize_settings(
-        context=context, layer_dir=lake.paths.config_dir("studio"), source=source
-    )
-
-
-@dg.asset(
     key=EXPORT_SPECS_KEY,
     partitions_def=EXPORT_SPEC_PARTITIONS,
     group_name="config",
@@ -217,7 +195,7 @@ def request_changed_settings(
     name="settings_sensor",
     minimum_interval_seconds=60,
     default_status=dg.DefaultSensorStatus.STOPPED,
-    target=[TRUST_KEY, STUDIO_KEY, EXPORT_SPECS_KEY, *GOLD_GROUP_KEYS.values()],
+    target=[TRUST_KEY, EXPORT_SPECS_KEY, *GOLD_GROUP_KEYS.values()],
     description=(
         "Materialize a settings asset when the canonical content of its mounted file "
         "changes, and add a partition for each new export spec."
@@ -237,13 +215,6 @@ def settings_sensor(
             model=TrustSettings,
             key=TRUST_KEY,
             downstream=list(GOLD_GROUP_KEYS.values()),
-        ),
-        *request_changed_settings(
-            context=context,
-            name="studio",
-            path=settings_root / STUDIO_FILE,
-            model=StudioClassSettings,
-            key=STUDIO_KEY,
         ),
     ]
     specs_root = lake.export_specs_root
@@ -282,6 +253,6 @@ def settings_sensor(
 
 
 defs = dg.Definitions(
-    assets=[config_trust, config_studio, config_export_specs],
+    assets=[config_trust, config_export_specs],
     sensors=[settings_sensor],
 )

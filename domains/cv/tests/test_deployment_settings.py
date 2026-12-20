@@ -10,7 +10,6 @@ import pytest
 from pydantic import ValidationError
 
 from lakehouse_cv.contract.deployment_settings import (
-    StudioClassSettings,
     TrustSettings,
     hash_canonical_content,
 )
@@ -21,12 +20,8 @@ DEV_SETTINGS = Path(__file__).parents[3] / "dev" / "settings"
 
 def test_the_dev_settings_are_valid() -> None:
     trust = read_settings_file(path=DEV_SETTINGS / "trust.yaml", model=TrustSettings)
-    studio = read_settings_file(
-        path=DEV_SETTINGS / "studio.yaml", model=StudioClassSettings
-    )
     assert trust.settings.match_iou == 0.70
     assert len(trust.settings.ranks) == 12
-    assert studio.settings.classes == ["person.n.01", "head.n.01"]
 
 
 def test_a_repeated_rank_fails() -> None:

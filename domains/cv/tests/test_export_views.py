@@ -84,8 +84,12 @@ def test_meta_lists_a_studio_export_with_its_root_synsets(
             "fingerprint": build.manifest.fingerprint,
             "last_event": None,
             "classes": [
-                {"label": "head", "class_name": "head.n.01"},
-                {"label": "person", "class_name": "person.n.01"},
+                {"label": "head", "class_name": "head.n.01", "synsets": ["head.n.01"]},
+                {
+                    "label": "person",
+                    "class_name": "person.n.01",
+                    "synsets": ["person.n.01"],
+                },
             ],
         }
     ]
@@ -189,8 +193,8 @@ def test_the_classes_map_each_label_to_its_root_synset(
         "/v1/exports/person_head/classes"
     )
     assert response.json() == [
-        {"label": "head", "class_name": "head.n.01"},
-        {"label": "person", "class_name": "person.n.01"},
+        {"label": "head", "class_name": "head.n.01", "synsets": ["head.n.01"]},
+        {"label": "person", "class_name": "person.n.01", "synsets": ["person.n.01"]},
     ]
 
 

@@ -75,10 +75,11 @@ def _review(
     image_key: str = IMAGE,
     studio_image_id: str = "image-1",
     is_deleted: bool = False,
+    dataset: str = "person_head_EXPORT",
 ) -> dict:
     return {
         "kind": "review",
-        "dataset": "coco",
+        "dataset": dataset,
         "image_key": image_key,
         "box_id": studio_image_id,
         "log_sequence": next(_sequence),
@@ -275,6 +276,22 @@ def test_a_review_gives_coverage_and_confirms_the_boxes() -> None:
         (IMAGE, _curated_id("g2")),
         (IMAGE, _curated_id("drawn-1")),
     }
+
+
+def test_a_review_in_a_gold_dataset_is_left_out_and_counted() -> None:
+    curated = _fold(
+        (
+            CHAIN,
+            [
+                _box("g2", supersedes=["g2"]),
+                _review(classes=("person.n.01",), box_ids=("g1",), dataset="gold.coco"),
+            ],
+        )
+    )
+
+    assert (curated.coverage, curated.confirmations) == ((), ())
+    assert [box.box_id for box in curated.boxes] == [_curated_id("g2")]
+    assert curated.skipped_events == {SkipReason.GOLD_REVIEW: 1}
 
 
 def test_a_withdrawn_review_gives_nothing() -> None:

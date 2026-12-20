@@ -181,6 +181,75 @@ def test_a_review_of_an_export_image_confirms_every_gold_box_in_its_boxes(
     assert (review["dataset"], review["box_id"]) == (EXPORT_DATASET, IMAGE_ID)
 
 
+def _review_events(database_url: str) -> list[dict]:
+    return [event for event in _publish(database_url) if event["kind"] == "review"]
+
+
+@pytest.mark.usefixtures("synced")
+def test_an_untagged_export_image_takes_the_review_back(database_url: str) -> None:
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+    assert len(_review_events(database_url)) == 1
+
+    curator.untag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+
+    (withdrawal,) = _review_events(database_url)
+    assert withdrawal["is_deleted"]
+    assert (withdrawal["classes"], withdrawal["box_ids"]) == (None, None)
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_deleted_review_tag_takes_every_review_back(database_url: str) -> None:
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+    assert _review_events(database_url)
+
+    curator.delete_review_tag(EXPORT_DATASET)
+
+    (withdrawal,) = _review_events(database_url)
+    assert (withdrawal["box_id"], withdrawal["is_deleted"]) == (IMAGE_ID, True)
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_renamed_review_tag_keeps_the_review(database_url: str) -> None:
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+    assert _review_events(database_url)
+
+    curator.rename_review_tag(new_name="checked", dataset=EXPORT_DATASET)
+
+    assert not any(event["is_deleted"] for event in _review_events(database_url))
+    curator.untag_image(image_id=IMAGE_ID, tag_name="checked", dataset=EXPORT_DATASET)
+    (withdrawal,) = _review_events(database_url)
+    assert withdrawal["is_deleted"]
+
+
+@pytest.mark.usefixtures("synced")
+def test_a_review_names_an_edited_export_box_by_its_studio_id(
+    database_url: str,
+) -> None:
+    curator.move_box(box_id=BOX_ID, x=5, y=6, width=7, height=8)
+    assert _publish(database_url)
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+
+    (review,) = _review_events(database_url)
+    assert review["box_ids"] == [BOX_ID]
+
+
+def test_a_review_states_every_synset_of_each_target(database_url: str) -> None:
+    client = FakeGoldClient(
+        exports={
+            SPEC: FakeExport(
+                images=[IMAGE],
+                boxes=[],
+                synsets={"person": ["person.n.01", "man.n.01"]},
+            )
+        }
+    )
+    sync_every_group(client=client, image_base="/lake")
+    curator.tag_image(image_id=IMAGE_ID, dataset=EXPORT_DATASET)
+
+    (review,) = _review_events(database_url)
+    assert review["classes"] == ["head.n.01", "man.n.01", "person.n.01"]
+
+
 @pytest.mark.usefixtures("synced")
 def test_the_export_lists_the_export_datasets_and_serves_their_events(
     database_url: str,

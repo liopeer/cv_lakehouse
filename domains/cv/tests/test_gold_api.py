@@ -4,15 +4,12 @@
 #
 """Query the gold groups over HTTP."""
 
-from pathlib import Path
-
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
 from lakehouse_core.manifest_files import write_manifest
-from lakehouse_cv.contract.deployment_settings import StudioClassSettings
 from lakehouse_cv.contract.gold_tables import GROUP_BOX_SCHEMA, gold_group_table_file
 from lakehouse_cv.contract.manifests import (
     GOLD_MANIFEST,
@@ -32,7 +29,6 @@ from lakehouse_cv.gold_api.arrow_responses import (
     NEXT_AFTER_HEADER,
 )
 from lakehouse_cv.transforms.gold_merge_build import read_gold_group_manifest
-from lakehouse_cv.transforms.settings_builds import SettingsFile, pin_settings
 from tests.gold_group_lake import build_fixture_group, derive_fixture_key
 
 ARROW = {"Accept": ARROW_STREAM_MEDIA_TYPE}
@@ -99,27 +95,6 @@ def test_classes_are_the_classes_of_the_boxes(client: TestClient) -> None:
     assert "baby.n.01" in names
     assert names == sorted(names)
     assert client.get("/v1/classes", params={"group": "wider_face"}).json() == []
-
-
-def test_the_studio_classes_come_from_config_studio(
-    client: TestClient, lake: CvLakeResource
-) -> None:
-    # Without config/studio, the targets of the classes: the fixture has none.
-    assert client.get("/v1/studio_classes").json() == []
-    pin_settings(
-        layer_dir=lake.paths.config_dir("studio"),
-        source=SettingsFile(
-            path=Path("studio.yaml"),
-            size=0,
-            sha256="",
-            settings=StudioClassSettings(classes=["person.n.01", "head.n.01"]),
-        ),
-        code_version="test",
-    )
-    assert client.get("/v1/studio_classes").json() == [
-        {"class_name": "person.n.01", "display_name": "person.n.01"},
-        {"class_name": "head.n.01", "display_name": "head.n.01"},
-    ]
 
 
 def test_boxes_collapse_to_the_nearest_given_class(client: TestClient) -> None:

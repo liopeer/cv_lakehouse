@@ -34,7 +34,6 @@ from tests.fakes import (
     derive_sample_id,
     make_box,
     make_image,
-    select_shard,
 )
 
 IMAGE_BASE = "/lake"
@@ -85,6 +84,7 @@ def _let_gold_hold_every_edit(client: FakeGoldClient) -> None:
         """
     )
     client.last_event = EventMarker(chain_id=chain_id, log_sequence=log_sequence)
+    client.build_id = f"{client.build_id}+{log_sequence}"
 
 
 def test_the_first_sync_loads_gold() -> None:
@@ -142,20 +142,11 @@ def test_a_new_role_replaces_the_role_tag_and_the_loaded_split() -> None:
     ) == [("test",)]
 
 
-def test_a_new_role_keeps_the_review_tag_of_a_curator() -> None:
+def test_a_new_role_keeps_the_tag_of_a_curator() -> None:
     client = FakeGoldClient()
     _sync(client)
-    session = db_manager.persistent_session()
-    session.execute(
-        text(
-            """
-            insert into sampletaglinktable (sample_id, tag_id)
-            select :image, tag_id from lakehouse_sync.review_tag
-            """
-        ),
-        {"image": IMAGE_B},
-    )
-    session.commit()
+    curator.create_tag("checked")
+    curator.tag_image(IMAGE_B, tag_name="checked")
     client.image_roles = ("train", "test")
 
     _sync(client)
@@ -168,16 +159,17 @@ def test_a_new_role_keeps_the_review_tag_of_a_curator() -> None:
         order by 1
         """
     )
-    assert tags == [(sync.REVIEW_TAG,), ("role/test",)]
+    assert tags == [("checked",), ("role/test",)]
 
 
-def test_the_crop_vectors_come_for_the_studio_classes_only() -> None:
-    client = FakeGoldClient()
+def test_a_gold_dataset_shows_every_class_of_its_group() -> None:
+    client = FakeGoldClient(class_names=["face", "license_plate", "person.n.01"])
+
     _sync(client)
 
-    assert ("crop_embeddings", tuple(client.class_names)) in (
-        client.requested_collapse_to
-    )
+    labels = _fetch("select annotation_label_name from annotation_label order by 1")
+    assert labels == [("face",), ("license_plate",), ("person.n.01",)]
+    assert "crop_embeddings" in client.requested_tables
 
 
 def test_a_second_sync_of_the_same_gold_changes_nothing() -> None:
@@ -193,6 +185,41 @@ def test_a_second_sync_of_the_same_gold_changes_nothing() -> None:
     # Every sample holds a vector, so the sync reads none.
     assert client.requested_tables == ["images", "boxes"]
     assert report.num_embeddings == 0
+
+
+def test_a_box_without_a_vector_in_the_lake_is_asked_once_per_gold_build() -> None:
+    client = FakeGoldClient(boxes_without_vectors={GOLD_BOX_2})
+    (report,) = _sync(client)
+    assert report.num_embeddings == 3
+    client.requested_tables.clear()
+
+    (report,) = _sync(client)
+
+    assert client.requested_tables == ["images", "boxes"]
+    assert report.num_embeddings == 0
+
+    client.boxes_without_vectors.clear()
+    client.build_id = "next"
+    (report,) = _sync(client)
+
+    assert "crop_embeddings" in client.requested_tables
+    assert _count_vectors(BOX_2) == 1
+    assert _fetch("select count(*) from lakehouse_sync.vector_request") == [(0,)]
+
+
+def test_a_failed_vector_load_asks_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(**_: object) -> int:
+        raise RuntimeError("The gold API went away.")
+
+    monkeypatch.setattr(sync, "_load_vectors", fail)
+    with pytest.raises(RuntimeError, match="went away"):
+        _sync(FakeGoldClient())
+    db_manager.persistent_session().rollback()
+    monkeypatch.undo()
+
+    (report,) = _sync(FakeGoldClient())
+
+    assert report.num_embeddings == 4
 
 
 def test_the_sync_writes_no_log_entry() -> None:
@@ -449,48 +476,109 @@ def _fetch_images_by_studio_dataset() -> dict[str, set[str]]:
     return images
 
 
-def test_a_group_over_the_cap_syncs_into_one_studio_dataset_per_shard() -> None:
+def test_a_group_over_the_cap_stays_one_studio_dataset() -> None:
     client = _make_sharded_client()
-    reports = sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
 
-    names = [f"{DATASET}.{k}-of-4" for k in range(1, 5)]
-    assert sorted(report.studio_dataset for report in reports) == names
-    images = _fetch_images_by_studio_dataset()
-    assert sum(len(keys) for keys in images.values()) == 8
-    for shard in range(4):
-        assert all(
-            select_shard(image_key=image_key, num_shards=4) == shard
-            for image_key in images.get(f"{DATASET}.{shard + 1}-of-4", set())
-        )
-    assert len(_fetch_boxes()) == 8
-
-
-def test_a_shard_keeps_the_boxes_of_another_shard() -> None:
-    client = _make_sharded_client()
-    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
-
-    reports = sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
-
-    assert all(report.num_removed_boxes == 0 for report in reports)
-    assert len(_fetch_boxes()) == 8
-
-
-def test_a_stored_plan_stays_when_gold_grows() -> None:
-    client = _make_sharded_client()
-    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
-    client.more_images.extend(
-        make_image(file_name=f"new{n}.jpg", role="train", image_path=f"t/new{n}.jpg")
-        for n in range(4)
+    (report,) = sync_every_group(
+        client=client, image_base=IMAGE_BASE, max_images=2, images_per_batch=2
     )
 
-    sync_every_group(client=client, image_base=IMAGE_BASE, max_images=2)
-
-    names = _fetch("select name from collection where parent_collection_id is null")
-    assert sorted(name for (name,) in names) == [
-        f"{DATASET}.{k}-of-4" for k in range(1, 5)
-    ]
+    assert report.studio_dataset == DATASET
     images = _fetch_images_by_studio_dataset()
-    assert sum(len(ids) for ids in images.values()) == 12
+    assert (list(images), len(images[DATASET])) == ([DATASET], 8)
+    assert len(_fetch_boxes()) == 8
+
+
+def test_a_group_syncs_in_batches_that_hold_every_box_of_their_images() -> None:
+    client = _make_sharded_client()
+
+    (report,) = sync_every_group(
+        client=client, image_base=IMAGE_BASE, images_per_batch=2
+    )
+
+    assert (report.num_batches, report.num_images, report.num_new_boxes) == (4, 8, 8)
+    assert report.num_embeddings == 16
+    batches = {
+        (view_slice.shard, view_slice.num_shards)
+        for view_slice in client.requested_slices
+    }
+    assert batches == {(shard, 4) for shard in range(4)}
+
+    (report,) = sync_every_group(
+        client=client, image_base=IMAGE_BASE, images_per_batch=3
+    )
+
+    # Other batches remove no box of another batch.
+    assert (report.num_batches, report.num_removed_boxes) == (3, 0)
+    assert len(_fetch_boxes()) == 8
+
+
+def test_a_failed_batch_keeps_the_batches_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _make_sharded_client()
+    staged: list[int] = []
+    stage_images = sync.stage_images
+
+    def fail_in_the_third_batch(*, session: Session, namespace: str, page) -> None:
+        staged.append(page.num_rows)
+        if len(staged) == 3:
+            raise RuntimeError("The gold API went away.")
+        stage_images(session=session, namespace=namespace, page=page)
+
+    monkeypatch.setattr(sync, "stage_images", fail_in_the_third_batch)
+    with pytest.raises(RuntimeError, match="went away"):
+        sync_every_group(client=client, image_base=IMAGE_BASE, images_per_batch=2)
+    db_manager.persistent_session().rollback()
+
+    ((count,),) = _fetch("select count(*) from image")
+    assert count == sum(staged[:2]) > 0
+
+
+def _store_plan_of_shards() -> None:
+    session = db_manager.persistent_session()
+    create_sync_schema(session)
+    for shard in range(2):
+        session.execute(
+            text(
+                """
+                insert into lakehouse_sync.studio_group_dataset
+                    (studio_dataset, gold_group, shard, num_shards)
+                values (:name, :group, :shard, 2)
+                """
+            ),
+            {"name": f"{DATASET}.{shard + 1}-of-2", "group": GROUP, "shard": shard},
+        )
+    session.commit()
+
+
+def test_a_plan_of_shards_without_images_gives_way_to_one_dataset() -> None:
+    _store_plan_of_shards()
+
+    (report,) = _sync(FakeGoldClient())
+
+    assert report.studio_dataset == DATASET
+    assert _fetch(
+        "select studio_dataset, shard from lakehouse_sync.studio_group_dataset"
+    ) == [(DATASET, None)]
+
+
+def test_a_plan_of_shards_with_images_stays() -> None:
+    _store_plan_of_shards()
+    _fetch(
+        f"""
+        insert into lakehouse_sync.loaded_image (image_id, dataset, split, file_name)
+        values ('{IMAGE_A}', '{DATASET}', 'train', 'a')
+        returning image_id
+        """
+    )
+
+    reports = _sync(FakeGoldClient())
+
+    assert [report.studio_dataset for report in reports] == [
+        f"{DATASET}.1-of-2",
+        f"{DATASET}.2-of-2",
+    ]
 
 
 def test_the_schema_drops_the_record_of_the_last_write() -> None:
@@ -526,21 +614,26 @@ def test_the_schema_drops_the_record_of_the_last_write() -> None:
         "studio_export_dataset",
         "studio_group_dataset",
         "studio_read_only_dataset",
+        "vector_request",
         "view_classes",
     ]
 
 
-def test_a_box_of_a_class_outside_the_studio_classes_is_left_out() -> None:
+def test_a_box_of_a_class_that_the_dataset_lacks_comes_with_the_next_run() -> None:
     client = FakeGoldClient(class_names=["face"])
 
     (report,) = _sync(client)
 
     assert report.num_new_boxes == 1
     assert set(_fetch_boxes()) == {BOX_1}
-    assert _fetch("select annotation_label_name from annotation_label") == [("face",)]
+    client.class_names = ["face", "license_plate"]
+
+    (report,) = _sync(client)
+
+    assert set(_fetch_boxes()) == {BOX_1, BOX_2}
 
 
-def test_without_studio_classes_the_sync_writes_images_and_no_box() -> None:
+def test_without_classes_the_sync_writes_images_and_no_box() -> None:
     client = FakeGoldClient(class_names=[])
 
     (report,) = _sync(client)
@@ -610,22 +703,38 @@ def test_a_box_that_gold_dropped_loses_its_members() -> None:
     assert set(_fetch_members()) == {BOX_1}
 
 
-def test_a_gold_dataset_stores_its_classes_and_its_review_tag() -> None:
+def test_a_gold_dataset_has_no_review_tag() -> None:
     _sync(FakeGoldClient())
 
-    assert _fetch("select dataset, class_names from lakehouse_sync.view_classes") == [
-        (DATASET, ["face", "license_plate", "other"])
+    assert _fetch("select count(*) from lakehouse_sync.view_classes") == [(0,)]
+    assert _fetch("select count(*) from lakehouse_sync.review_tag") == [(0,)]
+    assert _fetch(f"select count(*) from tag where name = '{sync.REVIEW_TAG}'") == [
+        (0,)
     ]
-    ((tag_id, name),) = _fetch(
-        """
-        select tag.tag_id, tag.name from tag
-        join lakehouse_sync.review_tag review using (tag_id)
+
+
+def test_the_sync_removes_the_review_tag_of_an_older_gold_dataset() -> None:
+    client = FakeGoldClient()
+    _sync(client)
+    curator.create_tag(sync.REVIEW_TAG)
+    _fetch(
+        f"""
+        insert into lakehouse_sync.review_tag (tag_id, collection_id)
+        select tag_id, collection_id from tag where name = '{sync.REVIEW_TAG}'
+        returning tag_id
         """
     )
-    assert name == sync.REVIEW_TAG
-    assert _fetch(
-        f"select count(*) from sampletaglinktable where tag_id = '{tag_id}'"
-    ) == [(0,)]
+    curator.tag_image(IMAGE_A)
+    ((logged,),) = _fetch("select count(*) from lakehouse_sync.edit_log")
+
+    _sync(client)
+
+    assert _fetch(f"select count(*) from tag where name = '{sync.REVIEW_TAG}'") == [
+        (0,)
+    ]
+    assert _fetch("select count(*) from lakehouse_sync.review_tag") == [(0,)]
+    # The sync takes the tag away, and logs no review taken back.
+    assert _fetch("select count(*) from lakehouse_sync.edit_log") == [(logged,)]
 
 
 def _make_silver_client() -> FakeGoldClient:

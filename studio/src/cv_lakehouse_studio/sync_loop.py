@@ -28,6 +28,7 @@ from cv_lakehouse_studio.studio_datasets import (
 )
 from cv_lakehouse_studio.studio_settings import StudioSettings
 from cv_lakehouse_studio.sync import (
+    DEFAULT_IMAGES_PER_BATCH,
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     SyncReport,
     sync_export,
@@ -70,27 +71,26 @@ def sync_every_group(
     max_images: int = DEFAULT_MAX_IMAGES_PER_DATASET,
     statement_timeout_seconds: float = DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     read_only_sets: Sequence[str] | None = (),
+    images_per_batch: int = DEFAULT_IMAGES_PER_BATCH,
 ) -> list[SyncReport]:
     """Overwrite every Studio dataset of every gold group, then the read-only views,
     then the exports.
 
     `read_only_sets` names the silver sets to show read-only. None shows every set that
-    the API serves. The caller connects `db_manager` first. The Studio datasets of the
+    the API serves. `max_images` caps a read-only dataset and an export dataset, never a
+    gold dataset. The caller connects `db_manager` first. The Studio datasets of the
     silver datasets from before the groups stay as they are, and so does the dataset of
     an export that the API no longer serves.
     """
     session = db_manager.persistent_session()
     create_sync_schema(session)
     meta = client.read_meta()
-    class_names = client.read_studio_class_names()
-    if not class_names:
-        logger.warning("No studio class is set, so the sync writes no box.")
     reports: list[SyncReport] = []
     for group in meta.groups:
-        studio_datasets = read_or_plan_studio_datasets(
-            session=session, client=client, group=group, max_images=max_images
-        )
-        for studio_dataset in studio_datasets:
+        class_names = client.read_group_class_names(group.group)
+        for studio_dataset in read_or_plan_studio_datasets(
+            session=session, group=group
+        ):
             report = sync_group(
                 client=client,
                 group=group,
@@ -99,6 +99,7 @@ def sync_every_group(
                 embedding_model=meta.embedding_model,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
+                images_per_batch=images_per_batch,
             )
             logger.info(f"Synced {report}")
             reports.append(report)
@@ -119,6 +120,7 @@ def sync_every_group(
                 class_names=silver_classes,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
+                images_per_batch=images_per_batch,
             )
             logger.info(f"Synced {report}")
             reports.append(report)
@@ -132,6 +134,7 @@ def sync_every_group(
                 studio_dataset=studio_dataset,
                 image_base=image_base,
                 statement_timeout_seconds=statement_timeout_seconds,
+                images_per_batch=images_per_batch,
             )
             logger.info(f"Synced {report}")
             reports.append(report)
@@ -159,6 +162,7 @@ def run_sync_loop(settings: StudioSettings) -> None:
                 max_images=settings.max_images_per_dataset,
                 statement_timeout_seconds=settings.statement_timeout_seconds,
                 read_only_sets=settings.read_only_sets,
+                images_per_batch=settings.images_per_batch,
             )
         except Exception:
             # A failed run changes nothing, and the next run starts from gold again.

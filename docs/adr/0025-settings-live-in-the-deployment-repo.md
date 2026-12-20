@@ -4,7 +4,7 @@ Copyright (c) 2025–2026 Lionel Peer
 -->
 # ADR 0025: The settings live in the deployment repository
 
-- Status: accepted
+- Status: accepted. Rules 2 and 4 on `studio.yaml` and `config/studio` are superseded by 0038.
 - Date: 2026-12-19
 
 ## Context

@@ -87,12 +87,25 @@ def draw_box(
     return str(annotation.sample_id)
 
 
-def _find_tag_id(tag_name: str, dataset: str = DATASET) -> UUID:
-    session = db_manager.persistent_session()
+def _find_collection_id(dataset: str) -> UUID:
     collection_id = collection_resolver.get_by_name(
-        session=session, name=dataset, parent_collection_id=None
+        session=db_manager.persistent_session(), name=dataset, parent_collection_id=None
     )
     assert collection_id is not None
+    return collection_id
+
+
+def create_tag(tag_name: str, dataset: str = DATASET) -> None:
+    session = db_manager.persistent_session()
+    tag_resolver.get_or_create_sample_tag_by_name(
+        session=session, collection_id=_find_collection_id(dataset), tag_name=tag_name
+    )
+    session.commit()
+
+
+def _find_tag_id(tag_name: str, dataset: str = DATASET) -> UUID:
+    session = db_manager.persistent_session()
+    collection_id = _find_collection_id(dataset)
     tag = tag_resolver.get_by_name(
         session=session, tag_name=tag_name, collection_id=collection_id
     )
@@ -113,23 +126,26 @@ def tag_image(
     session.commit()
 
 
-def untag_image(image_id: str, tag_name: str = REVIEW_TAG) -> None:
+def untag_image(
+    image_id: str, tag_name: str = REVIEW_TAG, dataset: str = DATASET
+) -> None:
     tag_resolver.remove_sample_ids_from_tag_id(
         session=db_manager.persistent_session(),
-        tag_id=_find_tag_id(tag_name),
+        tag_id=_find_tag_id(tag_name=tag_name, dataset=dataset),
         sample_ids=[UUID(image_id)],
     )
 
 
-def rename_review_tag(new_name: str) -> None:
+def rename_review_tag(new_name: str, dataset: str = DATASET) -> None:
     tag_resolver.rename(
         session=db_manager.persistent_session(),
-        tag_id=_find_tag_id(REVIEW_TAG),
+        tag_id=_find_tag_id(tag_name=REVIEW_TAG, dataset=dataset),
         new_name=new_name,
     )
 
 
-def delete_review_tag() -> None:
+def delete_review_tag(dataset: str = DATASET) -> None:
     tag_resolver.delete(
-        session=db_manager.persistent_session(), tag_id=_find_tag_id(REVIEW_TAG)
+        session=db_manager.persistent_session(),
+        tag_id=_find_tag_id(tag_name=REVIEW_TAG, dataset=dataset),
     )

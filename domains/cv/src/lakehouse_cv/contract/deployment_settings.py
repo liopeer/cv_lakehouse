@@ -19,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # The annotation set of the curator edits. It always wins, so it takes no rank.
 CURATED_DATASET = "curated"
 TRUST_FILE = "trust.yaml"
-STUDIO_FILE = "studio.yaml"
 EXPORT_SPEC_SUFFIX = ".yaml"
 
 
@@ -71,14 +70,6 @@ class TrustSettings(BaseModel):
         if repeated:
             raise ValueError(f"Two class overrides name {repeated}.")
         return self
-
-
-class StudioClassSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    # The classes that a gold dataset in LightlyStudio shows. None means the union of
-    # the target classes of every export spec.
-    classes: list[str] | None = None
 
 
 def dump_canonical_json(model: BaseModel) -> bytes:

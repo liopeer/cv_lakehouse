@@ -152,7 +152,7 @@ bytes:
 | --- | --- |
 | `boxes` | a box that a curator edited or drew, under the id `md5(curated/<chain>/<LightlyStudio id>)` |
 | `supersessions` | a box of another set that a curated box or a tombstone replaces |
-| `coverage` | a class that the dataset shows, on a reviewed image, with the status `exhaustive` |
+| `coverage` | a synset of a target of an export, on a reviewed image, with the status `exhaustive` |
 | `confirmations` | a box that was on a reviewed image |
 
 - The rows of one LightlyStudio database fold in the order of its log, across its gold
@@ -160,7 +160,7 @@ bytes:
 - The last event of a LightlyStudio box wins. An event that supersedes a curated box
   replaces it, and takes over what it superseded.
 - The last review of an image in a chain wins. A review that the curator took back
-  gives nothing.
+  gives nothing. A review in a gold dataset, from before ADR 0038, is left out.
 - An event with a synset outside `config/classes`, or a box without an area, is left
   out. The check `curated_events_are_valid` counts them, and warns.
 - Every gold group reads `silver/curated`, on the image keys of the group. See
@@ -281,7 +281,7 @@ bronze and the decision CSV files in `domains/cv/src/lakehouse_cv/config/`:
 | `source_class_map.csv` | the synset of each category of a source. LVIS names its own synsets. |
 | `custom_classes.csv` | the classes that WordNet lacks, each with one WordNet parent |
 | `part_of_edges.csv` | a part inside a parent box, such as a face inside a head |
-| `target_classes.csv` | the default classes of LightlyStudio |
+| `target_classes.csv` | the target classes of the class tables |
 | `coverage_rules.csv` | what a missing box means, per set and class. See [Coverage](#coverage). |
 
 A category without a row falls to `other.n.01`. Silver keeps the box, and the check
@@ -358,7 +358,6 @@ files. See [ADR 0025](docs/adr/0025-settings-live-in-the-deployment-repo.md).
 | File | Asset | Content |
 | --- | --- | --- |
 | `trust.yaml` | `config/trust` | The rank of each set per class subtree, the IoU thresholds of the merge, and the embedding check of an uplift. |
-| `studio.yaml` | `config/studio` | The classes that LightlyStudio shows. |
 | `export_specs/<spec>.yaml` | `config/export_specs`, one partition per spec | One export. |
 
 `CV_LAKEHOUSE_SETTINGS_DIR` names the directory of the settings.
@@ -576,7 +575,6 @@ curl 'localhost:8000/v1/boxes?group=wider_face&role=val&class_name=face.n.01&rel
 | `/v1/meta` | the manifest of every gold group, the model of the vectors, the silver sets and the studio exports |
 | `/v1/releases`, `/v1/releases/{n}` | the eval releases, each with its files |
 | `/v1/classes` | the classes of the boxes, with `class_name` and `display_name`. Takes `group` |
-| `/v1/studio_classes` | the classes of `config/studio`, else the target classes |
 | `/v1/images` | one per image |
 | `/v1/images/count` | none: `{"count": n}`, the number of images that the filter selects |
 | `/v1/boxes` | one per box |
@@ -715,7 +713,7 @@ $CV_LAKEHOUSE_ROOT/
   config/class_embeddings/
     _class_embeddings.json           the current build, and the build of the classes
     builds/<id>/class_embeddings.parquet  one text vector per class and prompt
-  config/<trust|studio>/
+  config/trust/
     _settings.json                   the current build
     builds/<sha256>/settings.json    the canonical content of the settings file
   config/export_specs/<spec>/        the same, for one export spec
@@ -776,28 +774,27 @@ page lists every dataset. An edit in a gold dataset stays until gold holds it.
 
 | Dataset | Shows | Edits |
 | --- | --- | --- |
-| `gold.<group>` | the gold boxes of a group, on the labels of `config/studio` | reach gold through `silver/curated` |
+| `gold.<group>` | every gold box of a group, under its synset | reach gold through `silver/curated` |
 | `<set>_READONLY` | every box of one silver set, on the classes of the set | the next sync erases them |
 
-`studio/<group>_events` fetches the events of `gold.<group>`, which covers every shard
-of the group. The events of the datasets from before the groups are not fetched. See
+Each dataset mirrors its layer. A gold group is one dataset, whatever its size.
+`studio/<group>_events` fetches the events of `gold.<group>`. The events of the
+datasets from before the groups are not fetched. See
 [ADR 0028](docs/adr/0028-curator-edits-and-reviews-are-an-annotation-set.md),
-[ADR 0034](docs/adr/0034-gold-merges-the-curated-set.md) and
-[ADR 0035](docs/adr/0035-lightlystudio-shows-silver-read-only.md).
+[ADR 0034](docs/adr/0034-gold-merges-the-curated-set.md),
+[ADR 0035](docs/adr/0035-lightlystudio-shows-silver-read-only.md) and
+[ADR 0038](docs/adr/0038-lightlystudio-mirrors-each-layer.md).
 
-A curator edits a box, or reviews an image:
+A curator edits a box in a gold dataset:
 
 - An edited box replaces the members of its gold box. A drawn box replaces nothing. A
   deleted box removes its members from gold.
-- The tag `lakehouse/reviewed` on an image says that the image holds every box of the
-  classes that the dataset shows. Gold then claims those classes `exhaustive` there,
-  confirms every box on the image, and contests a box that appears later. Removing the
-  tag takes the review back.
+- A gold dataset has no review tag. A review belongs to an export dataset.
 - A label that is no synset is lost. A gold dataset shows synsets only.
 
 The loop, each step by hand:
 
-1. A curator relabels, moves, deletes or draws boxes, or tags an image as reviewed.
+1. A curator relabels, moves, deletes or draws boxes.
 2. Materialize `studio/<group>_events`. It fetches an event file of the edits.
 3. Materialize `silver/curated` and the gold groups.
 4. The next sync writes gold. A box with an edit after `last_event` stays as the curator
@@ -809,6 +806,10 @@ the targets as labels. See
 
 1. A curator edits or reviews the export dataset. An edit takes the root synset of its
    label, the first synset of the target, and supersedes the silver boxes in the box.
+   The tag `lakehouse/reviewed` on an image says that the image holds every box of the
+   targets. `silver/curated` then claims every synset of every target `exhaustive`
+   there, and confirms every gold box in the export boxes. Removing the tag takes the
+   review back.
 2. Materialize `studio/export_events`. It fetches the event files of every export
    dataset that the export of `studio/` lists.
 3. Materialize `silver/curated`, the gold groups and `exports/build[<spec>]`.

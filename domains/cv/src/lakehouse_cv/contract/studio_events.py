@@ -26,6 +26,8 @@ from lakehouse_cv.contract.config_tables import FALLBACK_CLASS_NAME
 # version 1.
 EVENT_SCHEMA_VERSION_KEY = b"cv_lakehouse.event_schema"
 LATEST_EVENT_SCHEMA_VERSION = 2
+# The LightlyStudio dataset of a gold group is `gold.<group>`.
+GOLD_STUDIO_DATASET_PREFIX = "gold."
 
 # Version 1: one row per edited box of one dataset of silver, keyed by the split and
 # the file name. A tombstone has no label and no box. The box is in whole pixels.

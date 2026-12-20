@@ -153,6 +153,8 @@ class FakeExport:
         default_factory=lambda: {"head": "head.n.01", "person": "person.n.01"}
     )
     last_event: EventMarker | None = None
+    # The synsets of a target with more than its root.
+    synsets: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -173,6 +175,10 @@ class FakeGoldClient(GoldClient):
 
     boxes: list[dict] = field(default_factory=_make_default_boxes)
     embedding_model: str | None = "mobileclip_s0"
+    build_id: str = "build"
+    # The gold boxes without a crop vector in the lake.
+    boxes_without_vectors: set[str] = field(default_factory=set)
+    # The classes of the boxes of the group, as `/v1/classes` serves them.
     class_names: list[str] = field(default_factory=lambda: list(CLASS_NAMES))
     # Relative to the lake root, unless bronze links a copy outside of it.
     image_paths: tuple[str, str] = (
@@ -187,14 +193,15 @@ class FakeGoldClient(GoldClient):
     exports: dict[str, FakeExport] = field(default_factory=dict)
     # The tables of every page that a sync asked for, in order.
     requested_tables: list[str] = field(default_factory=list)
-    requested_collapse_to: list[tuple[str, tuple[str, ...]]] = field(
-        default_factory=list
-    )
+    # The slice of every page that a sync asked for, in order.
+    requested_slices: list[ViewSlice] = field(default_factory=list)
 
     def read_meta(self) -> GoldMeta:
         return GoldMeta(
             groups=[
-                GoldGroup(group=GROUP, build_id="build", last_event=self.last_event)
+                GoldGroup(
+                    group=GROUP, build_id=self.build_id, last_event=self.last_event
+                )
             ],
             embedding_model=self.embedding_model,
             silver_sets=[
@@ -208,7 +215,11 @@ class FakeGoldClient(GoldClient):
                     build_id="export",
                     last_event=export.last_event,
                     classes=[
-                        ExportClass(label=label, class_name=class_name)
+                        ExportClass(
+                            label=label,
+                            class_name=class_name,
+                            synsets=export.synsets.get(label, [class_name]),
+                        )
                         for label, class_name in sorted(export.classes.items())
                     ],
                 )
@@ -216,7 +227,8 @@ class FakeGoldClient(GoldClient):
             ],
         )
 
-    def read_studio_class_names(self) -> list[str]:
+    def read_group_class_names(self, group: str) -> list[str]:
+        assert group == GROUP
         return self.class_names
 
     def read_silver_class_names(self, dataset: str) -> list[str]:
@@ -225,15 +237,9 @@ class FakeGoldClient(GoldClient):
     def count_images(self, view_slice: ViewSlice) -> int:
         return len(self._select_images(view_slice))
 
-    def iter_pages(
-        self,
-        *,
-        table: str,
-        view_slice: ViewSlice,
-        collapse_to: Sequence[str] = (),
-    ) -> Iterator[pa.Table]:
+    def iter_pages(self, *, table: str, view_slice: ViewSlice) -> Iterator[pa.Table]:
+        self.requested_slices.append(view_slice)
         if isinstance(view_slice, ExportSlice):
-            assert not collapse_to
             assert table in ("images", "boxes")
             self.requested_tables.append(f"exports/{view_slice.spec}/{table}")
             images = self._select_images(view_slice)
@@ -251,7 +257,6 @@ class FakeGoldClient(GoldClient):
                 )
             return
         if isinstance(view_slice, SilverSlice):
-            assert not collapse_to
             assert table in ("images", "boxes")
             self.requested_tables.append(f"silver/{view_slice.dataset}/{table}")
             images = self._select_images(view_slice)
@@ -270,13 +275,9 @@ class FakeGoldClient(GoldClient):
             )
             return
         self.requested_tables.append(table)
-        self.requested_collapse_to.append((table, tuple(collapse_to)))
         images = self._select_images(view_slice)
         image_keys = {image["image_key"] for image in images}
         boxes = [box for box in self.boxes if box["image_key"] in image_keys]
-        if collapse_to:
-            # Every fake class is its own nearest class.
-            boxes = [box for box in boxes if box["class_name"] in collapse_to]
         if table == "images":
             yield pa.Table.from_pylist(images, schema=_IMAGE_SCHEMA)
         elif table == "boxes":
@@ -286,7 +287,11 @@ class FakeGoldClient(GoldClient):
             ids = (
                 [image["image_key"] for image in images]
                 if table == "embeddings"
-                else [box["box_id"] for box in boxes]
+                else [
+                    box["box_id"]
+                    for box in boxes
+                    if box["box_id"] not in self.boxes_without_vectors
+                ]
             )
             yield _make_embedding_page(key=key, ids=ids)
 
