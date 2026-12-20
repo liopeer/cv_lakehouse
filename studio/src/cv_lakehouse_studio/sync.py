@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import cast
+from uuid import uuid4
 
 import pyarrow as pa
 from sqlalchemy import CursorResult, text
@@ -125,6 +126,9 @@ class StudioView:
     label_classes: Mapping[str, str] = field(default_factory=dict)
     # The synsets that a review of an image states. Empty for a view without reviews.
     review_class_names: Sequence[str] = ()
+    # The model and the gold build of the vectors. A sample that a load of this source
+    # left without a vector waits for another source.
+    vector_source: str | None = None
 
     @property
     def is_read_only(self) -> bool:
@@ -177,6 +181,9 @@ def sync_group(
         last_event=group.last_event,
         class_names=class_names,
         embedding_model=embedding_model,
+        vector_source=None
+        if embedding_model is None
+        else f"{embedding_model}/{group.build_id}",
     )
     return sync_view(
         client=client,
@@ -320,6 +327,7 @@ def sync_view(
         "now": datetime.now(tz=UTC).replace(tzinfo=None),
         "model_name": view.embedding_model,
         "dataset_id": scaffold.dataset_id,
+        "vector_source": view.vector_source,
     }
     _begin_sync_transaction(
         session=session,
@@ -399,6 +407,7 @@ def _sync_batch(
         **parameters,
         "shard": batch.shard,
         "num_shards": batch.num_shards,
+        "pending_source": f"pending/{uuid4()}",
     }
     counts = Counter[str](
         {
@@ -408,13 +417,17 @@ def _sync_batch(
             for key, statement in _MERGE_STATEMENTS
         }
     )
-    lacks_vectors = (
+    requests_vectors = (
         view.embedding_model is not None
-        and session.execute(text(_LACKS_VECTORS_QUERY), batch_parameters).scalar_one()
+        and cast(
+            CursorResult,
+            session.execute(text(_REQUEST_VECTORS_STATEMENT), batch_parameters),
+        ).rowcount
+        > 0
     )
     session.commit()
 
-    if lacks_vectors:
+    if requests_vectors:
         counts["embeddings"] = _load_vectors(
             client=client,
             scaffold=scaffold,
@@ -425,6 +438,14 @@ def _sync_batch(
             statement_timeout_seconds=statement_timeout_seconds,
             gold_log_sequence=gold_log_sequence,
         )
+        _begin_sync_transaction(
+            session=session,
+            statement_timeout_seconds=statement_timeout_seconds,
+            gold_log_sequence=gold_log_sequence,
+        )
+        for statement in _SETTLE_VECTOR_REQUESTS_STATEMENTS:
+            session.execute(text(statement), batch_parameters)
+        session.commit()
     return counts
 
 
@@ -461,8 +482,9 @@ def _load_vectors(
 ) -> int:
     """Load every vector of the slice, and return how many samples took one.
 
-    The sync runs this only when a sample lacks a vector, as it reads every vector of
-    the slice. A vector replaces the one in place.
+    The sync runs this only when a sample lacks a vector that it did not ask the same
+    source for, as it reads every vector of the slice. A vector replaces the one in
+    place.
     """
     pages = _iter_embedding_pages(
         client=client,
@@ -920,6 +942,13 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
         """,
     ),
     (
+        "removed_vector_requests",
+        f"""
+        delete from {SYNC_SCHEMA}.vector_request
+        where sample_id in (select box_id from removed_box)
+        """,
+    ),
+    (
         "removed_export_boxes",
         f"""
         delete from {SYNC_SCHEMA}.loaded_export_box
@@ -995,24 +1024,53 @@ _MERGE_STATEMENTS: tuple[tuple[str, str], ...] = (
     ),
 )
 
-# A sample of the slice that LightlyStudio holds, with no vector of the gold model.
-_LACKS_VECTORS_QUERY = """
-select exists (
-    select from (
-        select image_id as sample_id from stage_image
-        union all
-        select box_id from stage_box
-    ) staged
-    join sample on sample.sample_id = staged.sample_id
-    where not exists (
+# A sample of the slice that LightlyStudio holds, with no vector of the gold model, and
+# that no load of the same source left without one. A box without a vector in the lake
+# then costs no read of the whole batch on every run. The load marks it as asked.
+_REQUEST_VECTORS_STATEMENT = f"""
+insert into {SYNC_SCHEMA}.vector_request (sample_id, vector_source)
+select staged.sample_id, :pending_source
+from (
+    select image_id as sample_id from stage_image
+    union all
+    select box_id from stage_box
+) staged
+join sample on sample.sample_id = staged.sample_id
+where not exists (
         select from sample_embedding embedding
         join embedding_model model using (embedding_model_id)
         where embedding.sample_id = staged.sample_id
           and model.name = :model_name
           and model.dataset_id = :dataset_id
     )
-)
+  and not exists (
+        select from {SYNC_SCHEMA}.vector_request request
+        where request.sample_id = staged.sample_id
+          and request.vector_source = :vector_source
+    )
+on conflict (sample_id) do update set vector_source = excluded.vector_source
 """
+
+# After a load, a sample that took a vector leaves the requests. A sample that took
+# none is asked of the source.
+_SETTLE_VECTOR_REQUESTS_STATEMENTS: tuple[str, ...] = (
+    f"""
+    delete from {SYNC_SCHEMA}.vector_request request
+    where request.vector_source = :pending_source
+      and exists (
+            select from sample_embedding embedding
+            join embedding_model model using (embedding_model_id)
+            where embedding.sample_id = request.sample_id
+              and model.name = :model_name
+              and model.dataset_id = :dataset_id
+        )
+    """,
+    f"""
+    update {SYNC_SCHEMA}.vector_request
+    set vector_source = :vector_source
+    where vector_source = :pending_source
+    """,
+)
 
 # A vector of the lake replaces the one in place. A sample that LightlyStudio does not
 # hold, such as a box that a curator deleted, gets none. Nor does a box that a curator

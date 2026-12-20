@@ -108,7 +108,8 @@ A curator's edit wins until gold holds it:
 - Gold of another database holds no edit of this one.
 
 A box that a curator moves loses its vector, as the vector shows the old crop. The sync
-reads the vectors of a dataset only when a sample lacks one, and then writes every one.
+reads the vectors of a batch only when a sample lacks one, and then writes every one. A
+sample that a read left without a vector waits for the next gold build or another model.
 
 The LightlyStudio server owns the schema, and migrates it on start. The sync writes only
 while the database is at the migration that its own LightlyStudio build expects. Deploy

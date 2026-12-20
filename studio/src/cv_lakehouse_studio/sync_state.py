@@ -87,6 +87,19 @@ _STATEMENTS = (
         members text[] not null
     )
     """,
+    # A sample that a vector load asked for and got no vector, with the model and the
+    # gold build that it read. The sync asks again only for another source. A pending
+    # load writes a source of its own, so a failed load asks again.
+    f"""
+    create table if not exists {SYNC_SCHEMA}.vector_request (
+        sample_id uuid primary key,
+        vector_source text not null
+    )
+    """,
+    f"""
+    create index if not exists vector_request_vector_source
+    on {SYNC_SCHEMA}.vector_request (vector_source)
+    """,
     # The classes that each dataset shows, by the dataset of `loaded_image`. A review
     # holds the classes that the curator could see.
     f"""

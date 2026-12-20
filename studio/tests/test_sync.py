@@ -84,6 +84,7 @@ def _let_gold_hold_every_edit(client: FakeGoldClient) -> None:
         """
     )
     client.last_event = EventMarker(chain_id=chain_id, log_sequence=log_sequence)
+    client.build_id = f"{client.build_id}+{log_sequence}"
 
 
 def test_the_first_sync_loads_gold() -> None:
@@ -184,6 +185,41 @@ def test_a_second_sync_of_the_same_gold_changes_nothing() -> None:
     # Every sample holds a vector, so the sync reads none.
     assert client.requested_tables == ["images", "boxes"]
     assert report.num_embeddings == 0
+
+
+def test_a_box_without_a_vector_in_the_lake_is_asked_once_per_gold_build() -> None:
+    client = FakeGoldClient(boxes_without_vectors={GOLD_BOX_2})
+    (report,) = _sync(client)
+    assert report.num_embeddings == 3
+    client.requested_tables.clear()
+
+    (report,) = _sync(client)
+
+    assert client.requested_tables == ["images", "boxes"]
+    assert report.num_embeddings == 0
+
+    client.boxes_without_vectors.clear()
+    client.build_id = "next"
+    (report,) = _sync(client)
+
+    assert "crop_embeddings" in client.requested_tables
+    assert _count_vectors(BOX_2) == 1
+    assert _fetch("select count(*) from lakehouse_sync.vector_request") == [(0,)]
+
+
+def test_a_failed_vector_load_asks_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(**_: object) -> int:
+        raise RuntimeError("The gold API went away.")
+
+    monkeypatch.setattr(sync, "_load_vectors", fail)
+    with pytest.raises(RuntimeError, match="went away"):
+        _sync(FakeGoldClient())
+    db_manager.persistent_session().rollback()
+    monkeypatch.undo()
+
+    (report,) = _sync(FakeGoldClient())
+
+    assert report.num_embeddings == 4
 
 
 def test_the_sync_writes_no_log_entry() -> None:
@@ -578,6 +614,7 @@ def test_the_schema_drops_the_record_of_the_last_write() -> None:
         "studio_export_dataset",
         "studio_group_dataset",
         "studio_read_only_dataset",
+        "vector_request",
         "view_classes",
     ]
 

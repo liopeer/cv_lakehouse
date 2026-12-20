@@ -175,6 +175,9 @@ class FakeGoldClient(GoldClient):
 
     boxes: list[dict] = field(default_factory=_make_default_boxes)
     embedding_model: str | None = "mobileclip_s0"
+    build_id: str = "build"
+    # The gold boxes without a crop vector in the lake.
+    boxes_without_vectors: set[str] = field(default_factory=set)
     # The classes of the boxes of the group, as `/v1/classes` serves them.
     class_names: list[str] = field(default_factory=lambda: list(CLASS_NAMES))
     # Relative to the lake root, unless bronze links a copy outside of it.
@@ -196,7 +199,9 @@ class FakeGoldClient(GoldClient):
     def read_meta(self) -> GoldMeta:
         return GoldMeta(
             groups=[
-                GoldGroup(group=GROUP, build_id="build", last_event=self.last_event)
+                GoldGroup(
+                    group=GROUP, build_id=self.build_id, last_event=self.last_event
+                )
             ],
             embedding_model=self.embedding_model,
             silver_sets=[
@@ -282,7 +287,11 @@ class FakeGoldClient(GoldClient):
             ids = (
                 [image["image_key"] for image in images]
                 if table == "embeddings"
-                else [box["box_id"] for box in boxes]
+                else [
+                    box["box_id"]
+                    for box in boxes
+                    if box["box_id"] not in self.boxes_without_vectors
+                ]
             )
             yield _make_embedding_page(key=key, ids=ids)
 
