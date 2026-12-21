@@ -48,3 +48,7 @@ The host has a Radeon RX 7900 XTX (gfx1100) and ROCm 7.2. The data goes to the 8
 
 The last checkpoint goes to `<OUT>/checkpoints/last.ckpt`. The best model goes to
 `<OUT>/exported_models/exported_best.pt`.
+
+If a gradient turns NaN or inf, the run stops before the optimizer step. The batch, the
+weights and the RNG state go to `<OUT>/debug/nan_capture/rank0/nan_capture.pt`. Replay
+the step with `lightly_train._debug.nan_capture.load_nan_capture`.
