@@ -77,8 +77,14 @@ def main() -> None:
     overrides = {}
     if arguments.batch_size is not None:
         overrides["batch_size"] = arguments.batch_size
+    # Two runs turned NaN without a known cause. The capture halts the run before the
+    # weights break, and saves the batch to <out>/debug/nan_capture/.
     lightly_train.train_object_detection(
-        out=arguments.out, model=arguments.model, data=data, **overrides
+        out=arguments.out,
+        model=arguments.model,
+        data=data,
+        debug_args={"nancapture": {"enabled": True}},
+        **overrides,
     )
 
 
