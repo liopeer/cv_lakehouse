@@ -174,7 +174,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "lightly-train", specifier = "==0.18.2" },
+    { name = "lightly-train", git = "https://github.com/lightly-ai/lightly-train?rev=fcd6ee5f15aa6decc56168ddfb425ee7bef35818" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "torch", index = "https://download.pytorch.org/whl/rocm7.2" },
     { name = "torchvision", index = "https://download.pytorch.org/whl/rocm7.2" },
@@ -409,7 +409,7 @@ wheels = [
 [[package]]
 name = "lightly-train"
 version = "0.18.2"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/lightly-ai/lightly-train?rev=fcd6ee5f15aa6decc56168ddfb425ee7bef35818#fcd6ee5f15aa6decc56168ddfb425ee7bef35818" }
 dependencies = [
     { name = "albumentations" },
     { name = "eval-type-backport" },
@@ -432,10 +432,6 @@ dependencies = [
     { name = "torchvision" },
     { name = "tqdm" },
     { name = "transformers" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/df/47/754fca67ee9766dc70930301f38db461d81e73b1c4ea0262a2d3b5cccadd/lightly_train-0.18.2.tar.gz", hash = "sha256:14b4a20e71bcf4e39a9f2091ad010102729ab3bb650755bb21e73be4594bc110", size = 14461574, upload-time = "2026-12-15T17:29:59.407Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/31/89/3c267f4803beb8d3cdf9697d3bf4a425987a05dd8cc70cf0d0b8d129de66/lightly_train-0.18.2-py3-none-any.whl", hash = "sha256:ddc4094776c33b3553b365d723a76bbb969ac159a16148008d32df0998a2085d", size = 1004206, upload-time = "2026-12-15T17:29:57Z" },
 ]
 
 [[package]]

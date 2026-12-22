@@ -57,6 +57,16 @@ def main() -> None:
         type=int,
         help="The default of lightly-train if not set.",
     )
+    parser.add_argument(
+        "--num-workers",
+        type=int,
+        help="The dataloader workers. The default of lightly-train if not set.",
+    )
+    parser.add_argument(
+        "--nan-capture",
+        action="store_true",
+        help="Halt on the first NaN gradient and save the batch, instead of a skip.",
+    )
     arguments = parser.parse_args()
     data = yaml.safe_load(arguments.data_config.read_text())["data"]
     # The release stays as fetched. The filtered copy sits beside the run directory,
@@ -77,14 +87,12 @@ def main() -> None:
     overrides = {}
     if arguments.batch_size is not None:
         overrides["batch_size"] = arguments.batch_size
-    # Two runs turned NaN without a known cause. The capture halts the run before the
-    # weights break, and saves the batch to <out>/debug/nan_capture/.
+    if arguments.num_workers is not None:
+        overrides["num_workers"] = arguments.num_workers
+    if arguments.nan_capture:
+        overrides["debug_args"] = {"nancapture": {"enabled": True}}
     lightly_train.train_object_detection(
-        out=arguments.out,
-        model=arguments.model,
-        data=data,
-        debug_args={"nancapture": {"enabled": True}},
-        **overrides,
+        out=arguments.out, model=arguments.model, data=data, **overrides
     )
 
 
