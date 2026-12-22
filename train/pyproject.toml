@@ -7,7 +7,7 @@ version = "0.0.0"
 description = "Train detectors on the export releases of cv_lakehouse."
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "lightly-train==0.18.2",
+    "lightly-train",
     "pyyaml>=6.0",
     "torch",
     "torchvision",
@@ -28,6 +28,9 @@ url = "https://download.pytorch.org/whl/rocm7.2"
 explicit = true
 
 [tool.uv.sources]
+# The commit of lightly-ai/lightly-train#1039, which skips steps with a non-finite gradient
+# norm. Switch back to a release once one includes it.
+lightly-train = { git = "https://github.com/lightly-ai/lightly-train", rev = "fcd6ee5f15aa6decc56168ddfb425ee7bef35818" }
 torch = [{ index = "pytorch-rocm" }]
 torchvision = [{ index = "pytorch-rocm" }]
 triton-rocm = [{ index = "pytorch-rocm" }]
