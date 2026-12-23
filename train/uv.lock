@@ -174,7 +174,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "lightly-train", git = "https://github.com/lightly-ai/lightly-train?rev=fcd6ee5f15aa6decc56168ddfb425ee7bef35818" },
+    { name = "lightly-train", git = "https://github.com/lightly-ai/lightly-train?rev=e363bd38ef6a1a4763f4fc0d10cb0671f4a7a396" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "torch", index = "https://download.pytorch.org/whl/rocm7.2" },
     { name = "torchvision", index = "https://download.pytorch.org/whl/rocm7.2" },
@@ -409,7 +409,7 @@ wheels = [
 [[package]]
 name = "lightly-train"
 version = "0.18.2"
-source = { git = "https://github.com/lightly-ai/lightly-train?rev=fcd6ee5f15aa6decc56168ddfb425ee7bef35818#fcd6ee5f15aa6decc56168ddfb425ee7bef35818" }
+source = { git = "https://github.com/lightly-ai/lightly-train?rev=e363bd38ef6a1a4763f4fc0d10cb0671f4a7a396#e363bd38ef6a1a4763f4fc0d10cb0671f4a7a396" }
 dependencies = [
     { name = "albumentations" },
     { name = "eval-type-backport" },

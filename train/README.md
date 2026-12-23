@@ -52,6 +52,10 @@ The last checkpoint goes to `<OUT>/checkpoints/last.ckpt`. The best model goes t
 `<OUT>/exported_models/exported_best.pt`.
 
 If the gradient norm of a step is NaN or inf, lightly-train skips the step and logs
-`Skipping step`. With `NAN_CAPTURE=1`, the run stops at that step instead. The batch, the
+`Skipping step`. It also restores the BatchNorm statistics that the forward pass of that
+step changed. With `NAN_CAPTURE=1`, the run stops at that step instead. The batch, the
 weights and the RNG state then go to `<OUT>/debug/nan_capture/rank0/nan_capture.pt`.
 Replay the step with `lightly_train._debug.nan_capture.load_nan_capture`.
+
+To continue an interrupted run, repeat the same command with `RESUME=1`. Keep every other
+argument the same. The run continues from `<OUT>/checkpoints/last.ckpt`.

@@ -29,8 +29,8 @@ explicit = true
 
 [tool.uv.sources]
 # The commit of lightly-ai/lightly-train#1039, which skips steps with a non-finite gradient
-# norm. Switch back to a release once one includes it.
-lightly-train = { git = "https://github.com/lightly-ai/lightly-train", rev = "fcd6ee5f15aa6decc56168ddfb425ee7bef35818" }
+# norm and restores the BatchNorm statistics. Switch back to a release once one includes it.
+lightly-train = { git = "https://github.com/lightly-ai/lightly-train", rev = "e363bd38ef6a1a4763f4fc0d10cb0671f4a7a396" }
 torch = [{ index = "pytorch-rocm" }]
 torchvision = [{ index = "pytorch-rocm" }]
 triton-rocm = [{ index = "pytorch-rocm" }]
