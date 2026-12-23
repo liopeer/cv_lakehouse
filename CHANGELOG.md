@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.18.0](https://github.com/liopeer/cv_lakehouse/compare/v0.17.0...v0.18.0) (2026-12-23)
+
+
+### Features
+
+* **train:** train an lt-detrv2-s baseline on an export release ([#151](https://github.com/liopeer/cv_lakehouse/issues/151)) ([c2609a3](https://github.com/liopeer/cv_lakehouse/commit/c2609a33ec0ea2c34c2ba5d5535565ea92de3083))
+
+
+### Bug Fixes
+
+* **train:** halt on a nan gradient and capture the batch ([#155](https://github.com/liopeer/cv_lakehouse/issues/155)) ([d0e5186](https://github.com/liopeer/cv_lakehouse/commit/d0e51863619680bbdc99659e0181e3a465d98f5d))
+* **train:** leave out crowd images that overflow gpu memory ([#153](https://github.com/liopeer/cv_lakehouse/issues/153)) ([b8ca8e3](https://github.com/liopeer/cv_lakehouse/commit/b8ca8e35c68cf9c9229c686f4a0d16a76393ca60))
+* **train:** leave out images above 100 boxes and take a batch size ([#154](https://github.com/liopeer/cv_lakehouse/issues/154)) ([2188b54](https://github.com/liopeer/cv_lakehouse/commit/2188b5409d00cdb60416a6d31b57d95e0085693a))
+* **train:** restore batchnorm statistics on a skipped step and take a resume flag ([#157](https://github.com/liopeer/cv_lakehouse/issues/157)) ([3064f04](https://github.com/liopeer/cv_lakehouse/commit/3064f0416add10a702f411459b7a38439f0d5657))
+* **train:** skip steps with a nan gradient and take a worker count ([#156](https://github.com/liopeer/cv_lakehouse/issues/156)) ([4b419f1](https://github.com/liopeer/cv_lakehouse/commit/4b419f1192cc225b25ccfeb011921a1f4612caeb))
+
 ## [0.17.0](https://github.com/liopeer/cv_lakehouse/compare/v0.16.0...v0.17.0) (2026-12-20)
 
 
