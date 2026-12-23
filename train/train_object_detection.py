@@ -67,6 +67,11 @@ def main() -> None:
         action="store_true",
         help="Halt on the first NaN gradient and save the batch, instead of a skip.",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue the interrupted run in OUT from its last checkpoint.",
+    )
     arguments = parser.parse_args()
     data = yaml.safe_load(arguments.data_config.read_text())["data"]
     # The release stays as fetched. The filtered copy sits beside the run directory,
@@ -91,6 +96,8 @@ def main() -> None:
         overrides["num_workers"] = arguments.num_workers
     if arguments.nan_capture:
         overrides["debug_args"] = {"nancapture": {"enabled": True}}
+    if arguments.resume:
+        overrides["resume_interrupted"] = True
     lightly_train.train_object_detection(
         out=arguments.out, model=arguments.model, data=data, **overrides
     )

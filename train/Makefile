@@ -13,11 +13,11 @@ sync:  ## Install dependencies from the lock file.
 lock:  ## Update the lock file after a dependency change.
 	uv lock
 
-train: sync  ## Train a detector: DATA_CONFIG=, OUT=, MODEL= (ltdetrv2-s-coco), MAX_BOXES= (100), BATCH_SIZE=, NUM_WORKERS=, NAN_CAPTURE=1.
+train: sync  ## Train a detector: DATA_CONFIG=, OUT=, MODEL= (ltdetrv2-s-coco), MAX_BOXES= (100), BATCH_SIZE=, NUM_WORKERS=, NAN_CAPTURE=1, RESUME=1.
 	$(UV_RUN) python train_object_detection.py --data-config $(DATA_CONFIG) --out $(OUT) \
 		$(if $(MODEL),--model $(MODEL)) $(if $(MAX_BOXES),--max-boxes-per-image $(MAX_BOXES)) \
 		$(if $(BATCH_SIZE),--batch-size $(BATCH_SIZE)) $(if $(NUM_WORKERS),--num-workers $(NUM_WORKERS)) \
-		$(if $(NAN_CAPTURE),--nan-capture)
+		$(if $(NAN_CAPTURE),--nan-capture) $(if $(RESUME),--resume)
 
 tensorboard: sync  ## Show the logs of a run: OUT=.
 	$(UV_RUN) tensorboard --logdir $(OUT) --bind_all
