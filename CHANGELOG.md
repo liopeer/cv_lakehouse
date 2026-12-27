@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/liopeer/cv_lakehouse/compare/v0.18.0...v0.18.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **cv:** check the gold members in parts ([#159](https://github.com/liopeer/cv_lakehouse/issues/159)) ([0e82da9](https://github.com/liopeer/cv_lakehouse/commit/0e82da9bf208d25c198ef032aae4b947ecc35a06))
+
 ## [0.18.0](https://github.com/liopeer/cv_lakehouse/compare/v0.17.0...v0.18.0) (2026-12-27)
 
 
