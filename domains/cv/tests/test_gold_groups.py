@@ -7,6 +7,7 @@
 from pathlib import Path
 
 import dagster as dg
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from upath import UPath
@@ -172,3 +173,53 @@ def test_gold_holds_no_flagged_box(group_lake: CvLakeResource) -> None:
     gold = _read_rows(lake=group_lake, group=PixelGroup.OPEN_IMAGES, table="boxes")
     assert flagged
     assert not flagged & {row["box_id"] for row in gold}
+
+
+def test_the_member_check_reports_every_changed_box_once(
+    group_lake: CvLakeResource,
+) -> None:
+    group = PixelGroup.WIDER_FACE
+    asset = gold_defs.build_gold_group_asset(group)
+    materialize_assets(lake=group_lake, assets=[asset])
+    manifest = read_gold_group_manifest(paths=group_lake.paths, group=group.value)
+    assert manifest is not None
+    path = gold_group_table_file(
+        build_dir=group_lake.paths.gold_group_build_dir(
+            group=group.value, build_id=manifest.build_id
+        ),
+        table="boxes",
+    )
+    boxes = pq.read_table(str(path))
+    moved = [{**row, "x": row["x"] + 1.0} for row in boxes.to_pylist()]
+    unknown = [
+        {
+            **row,
+            "members": [
+                {**member, "box_id": f"unknown-{member['box_id']}"}
+                for member in row["members"]
+            ],
+        }
+        for row in moved
+    ]
+    pq.write_table(
+        table=pa.Table.from_pylist(mapping=unknown, schema=boxes.schema),
+        where=str(path),
+    )
+
+    # The second run reuses the changed build, so only the check reads it.
+    result = run_assets(
+        lake=group_lake,
+        assets=[asset, *gold_defs.build_gold_group_checks(group)],
+        raise_on_error=False,
+    )
+
+    (evaluation,) = (
+        item
+        for item in result.get_asset_check_evaluations()
+        if item.check_name == "members_are_silver_boxes"
+    )
+    assert not evaluation.passed
+    num_members = sum(len(row["members"]) for row in unknown)
+    # One problem per member and one per geometry.
+    assert evaluation.metadata["num_problems"].value == num_members + len(moved)
+    assert len(moved) > 1

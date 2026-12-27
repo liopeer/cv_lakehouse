@@ -55,6 +55,10 @@ from lakehouse_cv.transforms.layer_builds import read_silver_build, silver_build
 # Bump this when the rules of the merge change.
 GOLD_GROUP_LOGIC_VERSION = "3"
 
+# The join of every member with silver does not fit in the memory of a run for the 27M
+# boxes of Objects365, so the check joins one part of the box ids at a time.
+MEMBER_CHECK_PARTS = 4
+
 
 class GoldGroupConfig(dg.Config):
     # The sets of the group that gold merges. None merges every set of the group. A
@@ -252,12 +256,20 @@ def build_gold_group_checks(group: PixelGroup) -> list[dg.AssetChecksDefinition]
                 str(boxes_file(build_dir=silver_dir, split=split))
                 for split in silver.splits
             ]
-        problems = _query_group(
-            lake=lake,
-            manifest=manifest,
-            query=_MEMBER_PROBLEMS,
-            parameters={"silver_boxes": silver_boxes},
-        )
+        problems = [
+            problem
+            for part in range(MEMBER_CHECK_PARTS)
+            for problem in _query_group(
+                lake=lake,
+                manifest=manifest,
+                query=_MEMBER_PROBLEMS,
+                parameters={
+                    "silver_boxes": silver_boxes,
+                    "part": part,
+                    "num_parts": MEMBER_CHECK_PARTS,
+                },
+            )
+        ]
         return _report(problems)
 
     return [_keys_are_unique, _members_are_silver_boxes]
@@ -324,18 +336,20 @@ with members as (
 silver as (
     select dataset, box_id, x, y, w, h
     from read_parquet($silver_boxes, union_by_name := true)
+    where hash(box_id) % $num_parts = $part
 )
 select m.merged_id, 'member ' || m.dataset || '/' || m.box_id || ' is no silver box'
 from members m
 left join silver s
     on s.box_id = m.box_id
     and (s.dataset = m.dataset or m.dataset = '{CURATED_DATASET}')
-where s.box_id is null
+where s.box_id is null and hash(m.box_id) % $num_parts = $part
 union all
 select g.box_id, 'the geometry differs from the silver winner'
 from read_parquet($boxes) g
 left join silver s on s.dataset = g.dataset and s.box_id = g.box_id
-where s.box_id is null or (g.x, g.y, g.w, g.h) <> (s.x, s.y, s.w, s.h)
+where hash(g.box_id) % $num_parts = $part
+    and (s.box_id is null or (g.x, g.y, g.w, g.h) <> (s.x, s.y, s.w, s.h))
 """
 
 
