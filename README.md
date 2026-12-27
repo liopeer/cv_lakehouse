@@ -124,6 +124,7 @@ attribute:
 | coco_wholebody | `attr_is_group_of`, on a person box |
 | textocr | `attr_is_illegible` |
 | hiertext | `attr_is_illegible`, `attr_is_handwritten`, `attr_is_vertical` |
+| objects365 | `attr_is_group_of`, `attr_is_depiction` |
 
 A box is keyed by `box_id`, an md5 of the dataset, the split, the file name and the box's
 position in the source, written as a UUID. A box that normalisation drops leaves every
@@ -392,6 +393,7 @@ it to check an uplift.
 | coco_wholebody | faces and hands of the COCO persons | CC-BY-NC-4.0 annotations, the COCO images | no |
 | textocr | every word on Open Images photos | CC-BY-4.0 and CC-BY-2.0 | yes |
 | hiertext | dense text on Open Images photos at up to 1600 px | CC-BY-SA-4.0 and CC-BY-2.0 | yes, share-alike |
+| objects365 | 365 categories of everyday objects, many per image | academic use only, a Flickr licence per image | no |
 
 [docs/candidate_datasets.md](docs/candidate_datasets.md) lists the datasets to add next.
 
@@ -412,6 +414,7 @@ classes, the coverage rules, the trust and the image files. See
 | hiertext | hiertext |
 | wider_face | wider_face |
 | pp4av | pp4av |
+| objects365 | objects365 |
 
 - The key of an image is `image_key`, the sha256 of its file in `media/image_files`.
 - An image of one set passes through. An image of two or more sets goes through the
@@ -847,6 +850,7 @@ copy that already exists links in place of a download:
 | coco_wholebody | the two Google Drive links of its README | `coco_wholebody_{train,val}_v1.0.json` |
 | textocr | every link on its download page | `TextOCR_0.1_{train,val,test}.json`, `train_val_images/`, `test_images/` |
 | hiertext | its GitHub repository at a pinned commit, and the three image tgz files | the repository, and `train/`, `validation/`, `test/` |
+| objects365 | its download server, which publishes no list of its files | `train/patch0/` to `train/patch50/`, `val/images/{v1,v2}/`, `test/images/{v1,v2}/`, and the label files |
 
 PP4AV publishes two label sets. Its dataset card calls `annotations` the curated one and
 `soiling_annotations` the raw one, before filtering. Bronze holds both, and the reader
@@ -869,6 +873,15 @@ byte the Open Images files. The HierText images are new exports at up to 1600 px
 their coordinates do not fit the Open Images files. Silver keeps the words of HierText,
 and bronze also keeps its lines and paragraphs. A word that no one can read is no flag,
 so gold keeps it, because it is still text in the picture.
+
+Objects365 is about 409 GB as archives, and twice that unpacked. Its terms allow academic
+use only, and forbid a redistribution of the images. The labels name a train image
+`images/v1/patch8/<name>`, but the archive unpacks to `train/patch8/<name>`. Silver uses
+the unpacked path. The labels name three train images that no archive holds, and silver
+leaves them out. Silver keeps `iscrowd` as `attr_is_group_of` and `isfake` as
+`attr_is_depiction`, so gold holds neither box. The flag `isreflected` stays in bronze.
+The coverage is `partial`, because no source that we could read says that the labels are
+complete.
 
 COCO-WholeBody gives a face box only where `face_valid` is set. A face under about 10 px
 has no box, and neither has some larger face.

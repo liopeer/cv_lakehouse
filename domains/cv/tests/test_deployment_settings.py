@@ -21,7 +21,7 @@ DEV_SETTINGS = Path(__file__).parents[3] / "dev" / "settings"
 def test_the_dev_settings_are_valid() -> None:
     trust = read_settings_file(path=DEV_SETTINGS / "trust.yaml", model=TrustSettings)
     assert trust.settings.match_iou == 0.70
-    assert len(trust.settings.ranks) == 12
+    assert len(trust.settings.ranks) == 13
 
 
 def test_a_repeated_rank_fails() -> None:

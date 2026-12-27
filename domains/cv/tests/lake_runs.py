@@ -35,6 +35,7 @@ DATASETS = (
     "coco_wholebody",
     "textocr",
     "hiertext",
+    "objects365",
 )
 
 # One instance per test, so a run sees what an earlier run of the test materialized.

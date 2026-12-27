@@ -20,6 +20,7 @@ class PixelGroup(StrEnum):
     HIERTEXT = "hiertext"
     WIDER_FACE = "wider_face"
     PP4AV = "pp4av"
+    OBJECTS365 = "objects365"
 
 
 PIXEL_GROUP_BY_IMAGE_SOURCE: dict[str, PixelGroup] = {
@@ -29,4 +30,5 @@ PIXEL_GROUP_BY_IMAGE_SOURCE: dict[str, PixelGroup] = {
     "hiertext": PixelGroup.HIERTEXT,
     "wider_face": PixelGroup.WIDER_FACE,
     "pp4av": PixelGroup.PP4AV,
+    "objects365": PixelGroup.OBJECTS365,
 }

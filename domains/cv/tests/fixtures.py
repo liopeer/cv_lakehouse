@@ -140,6 +140,93 @@ def make_coco(root: Path) -> UPath:
     return UPath(complete_with_stand_ins(root=root, name="coco"))
 
 
+def make_objects365(root: Path) -> UPath:
+    """Objects365, with a crowd, a fake and a reflected box.
+
+    The boxes of the train images are not in the order of the images.
+    """
+    _image(path=root / "train" / "patch0" / "objects365_v1_00000001.jpg", size=(90, 70))
+    _image(
+        path=root / "train" / "patch16" / "objects365_v2_00900002.jpg", size=(60, 60)
+    )
+    _image(
+        path=root / "val" / "images" / "v1" / "patch0" / "objects365_v1_00000003.jpg",
+        size=(50, 50),
+    )
+    categories = [{"id": 1, "name": "Person"}, {"id": 140, "name": "Cat"}]
+    train = {
+        "images": [
+            _objects365_image(
+                image_id=1, folder="v1/patch0", name="v1_00000001", size=(90, 70)
+            ),
+            _objects365_image(
+                image_id=900002, folder="v2/patch16", name="v2_00900002", size=(60, 60)
+            ),
+            # The labels name this image, but no archive holds it.
+            _objects365_image(
+                image_id=320532, folder="v1/patch6", name="v1_00320532", size=(50, 50)
+            ),
+        ],
+        "annotations": [
+            _objects365_box(image_id=900002, category_id=140, bbox=[1.5, 2, 10, 10]),
+            _objects365_box(
+                image_id=1, category_id=1, bbox=[10, 20, 30, 40], isreflected=1
+            ),
+            _objects365_box(image_id=1, category_id=1, bbox=[0, 0, 80, 60], iscrowd=1),
+            _objects365_box(image_id=1, category_id=140, bbox=[5, 5, 9, 9], isfake=1),
+            _objects365_box(image_id=320532, category_id=1, bbox=[5, 5, 9, 9]),
+        ],
+        # The published file lists its categories after its boxes.
+        "categories": categories,
+    }
+    val = {
+        "images": [
+            _objects365_image(
+                image_id=3, folder="v1/patch0", name="v1_00000003", size=(50, 50)
+            )
+        ],
+        "annotations": [
+            _objects365_box(image_id=3, category_id=1, bbox=[5, 5, 20, 20])
+        ],
+        "categories": categories,
+    }
+    labels = root / "train" / "zhiyuan_objv2_train"
+    labels.mkdir(parents=True)
+    (labels / "zhiyuan_objv2_train.json").write_text(json.dumps(train))
+    (root / "val" / "zhiyuan_objv2_val.json").write_text(json.dumps(val))
+    return UPath(complete_with_stand_ins(root=root, name="objects365"))
+
+
+def _objects365_image(
+    *, image_id: int, folder: str, name: str, size: tuple[int, int]
+) -> dict[str, object]:
+    return {
+        "id": image_id,
+        "file_name": f"images/{folder}/objects365_{name}.jpg",
+        "width": size[0],
+        "height": size[1],
+    }
+
+
+def _objects365_box(
+    *,
+    image_id: int,
+    category_id: int,
+    bbox: list[float],
+    iscrowd: int = 0,
+    isfake: int = 0,
+    isreflected: int = 0,
+) -> dict[str, object]:
+    return {
+        "image_id": image_id,
+        "category_id": category_id,
+        "bbox": bbox,
+        "iscrowd": iscrowd,
+        "isfake": isfake,
+        "isreflected": isreflected,
+    }
+
+
 def make_lvis(root: Path) -> UPath:
     """LVIS on the images of the COCO fixture. Its val split takes a train2017 image.
 
@@ -492,6 +579,8 @@ coco,person,person.n.01,lvis_name
 coco_wholebody,face,face.n.01,manual
 coco_wholebody,person,person.n.01,manual
 hiertext,word,word.n.01,manual
+objects365,cat,cat.n.01,lvis_name
+objects365,person,person.n.01,lvis_name
 open_images,/m/01g317,person.n.01,lvis_name
 open_images,/m/01jfm_,license_plate.n.01,manual
 open_images,/m/01yrx,cat.n.01,manual
@@ -574,6 +663,7 @@ BUILDERS = {
     "coco_wholebody": make_coco_wholebody,
     "textocr": make_textocr,
     "hiertext": make_hiertext,
+    "objects365": make_objects365,
 }
 
 
