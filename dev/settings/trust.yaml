@@ -12,6 +12,7 @@ ranks:
   - {dataset: coco_wholebody, class_name: null, rank: 40}
   - {dataset: coco_wholebody, class_name: face.n.01, rank: 70}
   - {dataset: open_images, class_name: null, rank: 50}
+  - {dataset: objects365, class_name: null, rank: 50}
   - {dataset: textocr, class_name: null, rank: 50}
   - {dataset: hiertext, class_name: null, rank: 60}
   - {dataset: wider_face, class_name: null, rank: 50}

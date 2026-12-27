@@ -57,7 +57,7 @@ def read_coco_json(
     categories = _read_items(path=annotation_file, prefix="categories.item")
     images = _read_items(path=annotation_file, prefix="images.item")
     annotations_by_image_id: dict[int, list[CocoObject]] = defaultdict(list)
-    for annotation in _iter_items(path=annotation_file, prefix="annotations.item"):
+    for annotation in iter_coco_items(path=annotation_file, prefix="annotations.item"):
         kept = {field: annotation[field] for field in annotation_fields}
         annotations_by_image_id[annotation["image_id"]].append(kept)
     return CocoJson(
@@ -124,10 +124,10 @@ def build_raw_box(
 
 
 def _read_items(*, path: UPath, prefix: str) -> list[CocoObject]:
-    return list(_iter_items(path=path, prefix=prefix))
+    return list(iter_coco_items(path=path, prefix=prefix))
 
 
-def _iter_items(*, path: UPath, prefix: str) -> Iterator[CocoObject]:
+def iter_coco_items(*, path: UPath, prefix: str) -> Iterator[CocoObject]:
     with path.open(mode="rb") as handle:
         yield from ijson.items(handle, prefix, use_float=True)
 

@@ -109,4 +109,5 @@ def test_the_pixel_groups_hold_the_sets_on_the_same_pixels() -> None:
         PixelGroup.HIERTEXT: {"hiertext"},
         PixelGroup.WIDER_FACE: {"wider_face"},
         PixelGroup.PP4AV: {"pp4av"},
+        PixelGroup.OBJECTS365: {"objects365"},
     }

@@ -13,6 +13,7 @@ from lakehouse_cv.sources.coco import CocoSource
 from lakehouse_cv.sources.coco_wholebody import CocoWholeBodySource
 from lakehouse_cv.sources.hiertext import HierTextSource
 from lakehouse_cv.sources.lvis import LvisSource
+from lakehouse_cv.sources.objects365 import Objects365Source
 from lakehouse_cv.sources.open_images import OpenImagesSource
 from lakehouse_cv.sources.pp4av import PP4AVSource
 from lakehouse_cv.sources.textocr import TextOcrSource
@@ -29,6 +30,7 @@ SOURCE_BY_NAME: dict[str, BronzeSource] = {
         CocoWholeBodySource(),
         TextOcrSource(),
         HierTextSource(),
+        Objects365Source(),
     )
 }
 
