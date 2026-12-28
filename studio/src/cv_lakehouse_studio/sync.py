@@ -653,11 +653,15 @@ _VIEW_STATEMENTS: tuple[str, ...] = (
 )
 
 # The image key is in the batch, by the rule of the gold API: its first 32 bits, modulo
-# the number of shards.
+# the number of shards. Postgres can apply this before it filters on the collection, so
+# the `case` keeps the file name of a read-only image away from the cast.
 _IN_BATCH = """(
     cast(:num_shards as bigint) is null
-    or ('x' || lpad(left({image_key}, 8), 16, '0'))::bit(64)::bigint
-        % cast(:num_shards as bigint) = cast(:shard as bigint)
+    or case when {image_key} ~ '^[0-9a-f]{{8}}'
+        then ('x' || lpad(left({image_key}, 8), 16, '0'))::bit(64)::bigint
+            % cast(:num_shards as bigint) = cast(:shard as bigint)
+        else false
+    end
 )"""
 
 # Each statement with the count that the report takes from it. They run in this order,
