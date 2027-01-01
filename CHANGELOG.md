@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.0](https://github.com/liopeer/cv_lakehouse/compare/v0.18.1...v0.19.0) (2027-01-01)
+
+
+### Features
+
+* **train:** train at 16:10 and keep the labels in full precision ([#164](https://github.com/liopeer/cv_lakehouse/issues/164)) ([1bf1420](https://github.com/liopeer/cv_lakehouse/commit/1bf142058803753340a300194e2771ae8018acb0))
+* **train:** train on cuda with a chosen image size and keep small boxes ([#162](https://github.com/liopeer/cv_lakehouse/issues/162)) ([8439b3d](https://github.com/liopeer/cv_lakehouse/commit/8439b3d71d451fa51dac2db4af0d6f8bd3bbd451))
+
 ## [0.18.1](https://github.com/liopeer/cv_lakehouse/compare/v0.18.0...v0.18.1) (2026-12-27)
 
 
