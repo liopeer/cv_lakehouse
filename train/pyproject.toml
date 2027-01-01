@@ -1,4 +1,4 @@
-# The training scripts. They stay outside the workspace, so the ROCm build of torch stays
+# The training scripts. They stay outside the workspace, so the CUDA build of torch stays
 # out of its lock.
 
 [project]
@@ -11,26 +11,22 @@ dependencies = [
     "pyyaml>=6.0",
     "torch",
     "torchvision",
-    # torch needs it, and only the ROCm index has it. A source applies only to a direct
-    # dependency.
-    "triton-rocm",
 ]
 
 [tool.uv]
 package = false
-# The ROCm wheels exist only for Linux on x86_64.
+# The training host is Linux on x86_64.
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
-# The wheels bundle the ROCm runtime. 7.2 matches the ROCm 7.2.4 of the training host.
+# The wheels bundle the CUDA runtime. The driver 580 of the training host runs CUDA 13.0.
 [[tool.uv.index]]
-name = "pytorch-rocm"
-url = "https://download.pytorch.org/whl/rocm7.2"
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [tool.uv.sources]
-# The commit of lightly-ai/lightly-train#1039, which skips steps with a non-finite gradient
-# norm and restores the BatchNorm statistics. Switch back to a release once one includes it.
-lightly-train = { git = "https://github.com/lightly-ai/lightly-train", rev = "e363bd38ef6a1a4763f4fc0d10cb0671f4a7a396" }
-torch = [{ index = "pytorch-rocm" }]
-torchvision = [{ index = "pytorch-rocm" }]
-triton-rocm = [{ index = "pytorch-rocm" }]
+# A commit of main after 0.18.2. It scales the train sizes with the image size, and needs
+# less memory on crowds. Switch back to a release once one includes it.
+lightly-train = { git = "https://github.com/lightly-ai/lightly-train", rev = "b9de887162ce042e193e8d0bcd4f5921f73df4f9" }
+torch = [{ index = "pytorch-cuda" }]
+torchvision = [{ index = "pytorch-cuda" }]
