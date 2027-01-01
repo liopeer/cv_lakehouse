@@ -10,6 +10,7 @@ import pytest
 from lightly_studio.database import db_manager
 from sqlalchemy import text
 
+from cv_lakehouse_studio import sync
 from cv_lakehouse_studio.gold_client import EventMarker
 from cv_lakehouse_studio.sync_loop import sync_every_group
 from tests import curator
@@ -267,6 +268,18 @@ def test_an_image_that_the_build_lacks_leaves_a_dataset_synced_in_batches() -> N
     assert _fetch_export_images() == {
         _sample(image["image_key"]) for image in [KEEP, *more[1:]]
     }
+
+
+def test_a_file_name_of_a_read_only_set_is_in_no_batch() -> None:
+    _sync(_make_client())
+    condition = sync._IN_BATCH.format(image_key="'train/keep.jpg'")
+    query = text(f"select {condition}")
+
+    session = db_manager.persistent_session()
+    row = session.execute(query, {"shard": 0, "num_shards": 2}).one()
+    session.rollback()
+
+    assert row == (False,)
 
 
 def test_an_image_with_an_edit_after_the_export_stays_until_the_export_holds_it() -> (
