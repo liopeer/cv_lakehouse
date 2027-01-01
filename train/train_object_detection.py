@@ -81,7 +81,7 @@ def main() -> None:
         type=int,
         nargs="+",
         help=(
-            "The train sizes, each drawn with equal chance. Repeat a size to favour it. "
+            "The train sizes, each with the same chance. Repeat a size to favour it. "
             "If not set, lightly-train scales its own list with the image size."
         ),
     )
