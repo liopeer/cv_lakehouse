@@ -11,13 +11,25 @@ from pathlib import Path
 
 import lightly_train
 import yaml
+from lightning_fabric.plugins.precision.amp import MixedPrecision
 
 # LT-DETR has 300 queries, so it matches no more boxes than that on an image. Each box
 # also adds at least two denoising queries to every image of its batch.
 DEFAULT_MAX_BOXES_PER_IMAGE = 300
-# lightly-train drops each box under 4 px after the resize. At 640 px that is 29% of the
-# WIDER FACE faces under 16 px, and each one then counts as background.
-DEFAULT_MIN_BOX_SIDE_PX = 1.0
+# A face of 16 px in a 4K image is 5 px wide at 1280x800.
+DEFAULT_MIN_BOX_SIDE_PX = 4.0
+
+
+def parse_image_size(text: str) -> tuple[int, int]:
+    width, height = text.split("x")
+    return int(height), int(width)
+
+
+def keep_labels_in_full_precision() -> None:
+    # With several GPUs, Fabric casts the labels to bf16. A box under 1/256 of the image
+    # width can then get a width of 0, and its IoU becomes NaN. Autocast still casts the
+    # images. Remove this once lightly-train keeps the labels in full precision.
+    MixedPrecision.convert_input = lambda self, data: data
 
 
 def write_annotations_without_crowds(
@@ -41,17 +53,15 @@ def write_annotations_without_crowds(
 
 def build_transform_args(
     *,
-    image_size: int | None,
-    jitter_sizes: list[int] | None,
+    image_size: tuple[int, int] | None,
+    jitter_sizes: list[tuple[int, int]] | None,
     min_box_side_px: float,
 ) -> dict[str, object]:
     transform_args: dict[str, object] = {"min_bbox_size_px": min_box_side_px}
     if image_size is not None:
-        transform_args["image_size"] = (image_size, image_size)
+        transform_args["image_size"] = image_size
     if jitter_sizes is not None:
-        transform_args["scale_jitter"] = {
-            "sizes": [(size, size) for size in jitter_sizes]
-        }
+        transform_args["scale_jitter"] = {"sizes": jitter_sizes}
     return transform_args
 
 
@@ -73,12 +83,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--image-size",
-        type=int,
-        help="The side of the square input. The default of the model if not set.",
+        type=parse_image_size,
+        metavar="WIDTHxHEIGHT",
+        help="The input size. The default of the model if not set.",
     )
     parser.add_argument(
         "--jitter-sizes",
-        type=int,
+        type=parse_image_size,
+        metavar="WIDTHxHEIGHT",
         nargs="+",
         help=(
             "The train sizes, each with the same chance. Repeat a size to favour it. "
@@ -144,6 +156,7 @@ def main() -> None:
         overrides["debug_args"] = {"nancapture": {"enabled": True}}
     if arguments.resume:
         overrides["resume_interrupted"] = True
+    keep_labels_in_full_precision()
     lightly_train.train_object_detection(
         out=arguments.out,
         model=arguments.model,
