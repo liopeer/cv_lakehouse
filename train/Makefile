@@ -13,9 +13,11 @@ sync:  ## Install dependencies from the lock file.
 lock:  ## Update the lock file after a dependency change.
 	uv lock
 
-train: sync  ## Train a detector: DATA_CONFIG=, OUT=, MODEL= (ltdetrv2-s-coco), MAX_BOXES= (100), BATCH_SIZE=, NUM_WORKERS=, NAN_CAPTURE=1, RESUME=1.
+train: sync  ## Train a detector: DATA_CONFIG=, OUT=, MODEL= (ltdetrv2-s-coco), IMAGE_SIZE=, JITTER_SIZES="640 960 960", STEPS=, MAX_BOXES= (300), MIN_BOX_PX= (1), BATCH_SIZE=, NUM_WORKERS=, NAN_CAPTURE=1, RESUME=1.
 	$(UV_RUN) python train_object_detection.py --data-config $(DATA_CONFIG) --out $(OUT) \
 		$(if $(MODEL),--model $(MODEL)) $(if $(MAX_BOXES),--max-boxes-per-image $(MAX_BOXES)) \
+		$(if $(IMAGE_SIZE),--image-size $(IMAGE_SIZE)) $(if $(JITTER_SIZES),--jitter-sizes $(JITTER_SIZES)) \
+		$(if $(STEPS),--steps $(STEPS)) $(if $(MIN_BOX_PX),--min-box-side-px $(MIN_BOX_PX)) \
 		$(if $(BATCH_SIZE),--batch-size $(BATCH_SIZE)) $(if $(NUM_WORKERS),--num-workers $(NUM_WORKERS)) \
 		$(if $(NAN_CAPTURE),--nan-capture) $(if $(RESUME),--resume)
 

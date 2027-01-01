@@ -12,9 +12,12 @@ from pathlib import Path
 import lightly_train
 import yaml
 
-# D-FINE adds two denoising queries per box, and self-attention grows with the square of
-# the queries. Above 100 boxes, the gradients of a crowd image turn NaN on dlmachine.
-DEFAULT_MAX_BOXES_PER_IMAGE = 100
+# LT-DETR has 300 queries, so it matches no more boxes than that on an image. Each box
+# also adds at least two denoising queries to every image of its batch.
+DEFAULT_MAX_BOXES_PER_IMAGE = 300
+# lightly-train drops each box under 4 px after the resize. At 640 px that is 29% of the
+# WIDER FACE faces under 16 px, and each one then counts as background.
+DEFAULT_MIN_BOX_SIDE_PX = 1.0
 
 
 def write_annotations_without_crowds(
@@ -36,6 +39,22 @@ def write_annotations_without_crowds(
     return len(crowds)
 
 
+def build_transform_args(
+    *,
+    image_size: int | None,
+    jitter_sizes: list[int] | None,
+    min_box_side_px: float,
+) -> dict[str, object]:
+    transform_args: dict[str, object] = {"min_bbox_size_px": min_box_side_px}
+    if image_size is not None:
+        transform_args["image_size"] = (image_size, image_size)
+    if jitter_sizes is not None:
+        transform_args["scale_jitter"] = {
+            "sizes": [(size, size) for size in jitter_sizes]
+        }
+    return transform_args
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -53,19 +72,44 @@ def main() -> None:
         help="Leave out each train image with more boxes.",
     )
     parser.add_argument(
+        "--image-size",
+        type=int,
+        help="The side of the square input. The default of the model if not set.",
+    )
+    parser.add_argument(
+        "--jitter-sizes",
+        type=int,
+        nargs="+",
+        help=(
+            "The train sizes, each with the same chance. Repeat a size to favour it. "
+            "If not set, lightly-train scales its own list with the image size."
+        ),
+    )
+    parser.add_argument(
+        "--min-box-side-px",
+        type=float,
+        default=DEFAULT_MIN_BOX_SIDE_PX,
+        help="Drop each train box with a shorter side after the resize.",
+    )
+    parser.add_argument(
+        "--steps",
+        type=int,
+        help="The length of the schedule. The default of lightly-train if not set.",
+    )
+    parser.add_argument(
         "--batch-size",
         type=int,
-        help="The default of lightly-train if not set.",
+        help="The total over all GPUs. The default of lightly-train if not set.",
     )
     parser.add_argument(
         "--num-workers",
         type=int,
-        help="The dataloader workers. The default of lightly-train if not set.",
+        help="The dataloader workers per GPU. The default of lightly-train if not set.",
     )
     parser.add_argument(
         "--nan-capture",
         action="store_true",
-        help="Halt on the first NaN gradient and save the batch, instead of a skip.",
+        help="Halt on the first NaN gradient and save the batch. It slows the run.",
     )
     parser.add_argument(
         "--resume",
@@ -90,6 +134,8 @@ def main() -> None:
     )
     data["train"]["annotations"] = str(train_annotations)
     overrides = {}
+    if arguments.steps is not None:
+        overrides["steps"] = arguments.steps
     if arguments.batch_size is not None:
         overrides["batch_size"] = arguments.batch_size
     if arguments.num_workers is not None:
@@ -99,7 +145,15 @@ def main() -> None:
     if arguments.resume:
         overrides["resume_interrupted"] = True
     lightly_train.train_object_detection(
-        out=arguments.out, model=arguments.model, data=data, **overrides
+        out=arguments.out,
+        model=arguments.model,
+        data=data,
+        transform_args=build_transform_args(
+            image_size=arguments.image_size,
+            jitter_sizes=arguments.jitter_sizes,
+            min_box_side_px=arguments.min_box_side_px,
+        ),
+        **overrides,
     )
 
 
